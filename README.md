@@ -27,11 +27,11 @@
 
 **浏览器 WebUI**（屏幕镜像 + 全键位 + PTT + 接收增益，手机实测）：
 
-![WebUI 界面截图](assets/webui-preview.jpg)
+<img src="assets/webui-preview.jpg" width="360" alt="WebUI 界面截图">
 
 **实物连接**（UV-K5 + ESP32-S3 + ES8388，尾部散线按触点焊接）：
 
-![实物接线照片](assets/hardware-setup.jpg)
+<img src="assets/hardware-setup.jpg" width="360" alt="实物接线照片">
 
 **运行演示视频**（点开观看，GitHub 会在文件页内播放）：
 
