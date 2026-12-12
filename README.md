@@ -76,7 +76,71 @@
 - 2.5 mm 三芯线 + 3.5 mm 三芯线各一根（尾部散线，串口与音频按触点焊接）
 - 少量电阻（PTT 用 1 kΩ）与导线
 
-接线分四组：**CAT 串口 + I2S 音频 + PTT + 共地**。GPIO 定义见 `firmware_source/platformio.ini` 的 `build_flags`。
+#### 接线总览（三台设备、四组线）
+
+ESP32-S3 是大脑（发 CAT 命令 + 跑 WebUI），ES8388 是耳朵和嘴（音频编解码），电台是被控对象。三者之间一共四组线：**CAT 串口 + I2S 音频 + 模拟音频 + PTT**，外加**三者共地**。
+
+```mermaid
+graph LR
+    B[浏览器 / 手机<br/>HTTPS + WSS]
+    S["ESP32-S3 N16R8<br/>CAT 主叫 + WebUI"]
+    E["ES8388 音频模块<br/>I2C 配置 + I2S 音频"]
+    R["UV-K5 / K6 / K1 电台<br/>刷 CAT/DOCK 固件"]
+
+    B <-->|WiFi| S
+    S -->|"I2C: SDA=14 SCL=13"| E
+    S <-->|"I2S: MCK=12 BCK=11 WS=9<br/>DOUT=10 DIN=46"| E
+    S <-->|"CAT 串口<br/>GPIO4←TXD GPIO5→RXD"| R
+    S -->|"PTT: GPIO15→1kΩ"| R
+    E <-->|"模拟音频经 K 头<br/>AF→LIN2 / LOUT2→MIC"| R
+    S ---|GND| E
+    S ---|GND| R
+```
+
+#### ① ESP32-S3 ↔ ES8388（I2C 控制 + I2S 音频）
+
+| 功能 | ES8388 模块脚 | ESP32-S3 GPIO | 说明 |
+|---|---|---|---|
+| I2C 控制 | SDA / SCL | **14 / 13** | 模块 I2C 地址实测 0x10 |
+| I2S 主时钟 | MCK | **12** | MCLK = 2.048 MHz（8 kHz × 256） |
+| I2S 位时钟 | BCK | **11** | |
+| I2S 字选择 | WS | **9** | |
+| I2S **发送** | 模块数据**输入** DIN/DI | **10** | S3 DOUT → 模块输入 |
+| I2S **接收** | 模块数据**输出** DOUT/DO | **46** | S3 DIN ← 模块输出 |
+| 功放使能 | PEN（NS4150B） | **3** | 高电平开启 |
+| 电源 | VCC / GND | **5V / GND** | 模块需 5V 供电 |
+
+> **DO / DI 丝印歧义**：各厂家模块丝印方向不统一，认准**收发方向**即可——GPIO10 是 ESP32 发送脚接模块输入，GPIO46 是 ESP32 接收脚接模块输出（对应源码 `audio_io_s3.cpp` 的 `.dout=10 / .din=46`）。
+
+#### ② ESP32-S3 ↔ 电台（K 头串口 + PTT）
+
+K 头是两个插头：**2.5mm（小）** 和 **3.5mm（大）**。关键记忆点：**GND 只在 2.5mm 底套，3.5mm 上没有 GND。**
+
+| 插头 | 触点 | 功能 | 接到哪里 |
+|---|---|---|---|
+| 2.5mm | 尖端 Tip | AF 音频输出（电台→S3） | 经 1µF 隔直电容 → ES8388 **LIN2/RIN2** |
+| 2.5mm | 中环 Ring | 电台串口 **TXD** | S3 **GPIO4**（RX） |
+| 2.5mm | 底套 Sleeve | **GND（公共地）** | S3 GND + ES8388 GND |
+| 3.5mm | 尖端 Tip | MIC 偏置 +V | **悬空，千万别接** |
+| 3.5mm | 中环 Ring | MIC 输入（S3→电台） | ES8388 **LOUT2/ROUT2** 经 1µF 隔直电容 |
+| 3.5mm | 底套 Sleeve | 电台 **RXD**，兼作 **PTT** | S3 **GPIO5**（经 1kΩ）；PTT 用 GPIO15 经 1kΩ 接同节点 |
+
+> 部分 UV-K5 批次是单线半双工串口：若串口无反应，把 GPIO5 从 3.5mm 底套改接 **2.5mm 中环**（与 GPIO4 同节点），固件两种都支持。
+
+#### ③ 音频链路（两条独立的路）
+
+- **RX 听电台**：电台 K 头 AF → 1µF 隔直 → ES8388 **LIN2/RIN2** → I2S → S3 → WSS → 浏览器 WebAudio
+- **TX 对电台说话**：浏览器麦克风 → WSS → S3 → I2S → ES8388 **LOUT2/ROUT2** → 1µF 隔直 → K 头 MIC
+- 板载 NS4150B 功放接在 LOUT2/ROUT2 上，只服务 TX / 本地喇叭，**不在 RX 链路上**
+
+#### 接线红线（必读）
+
+1. **ESP32 所有 GPIO 只耐 3.3V**：电台 BAT+（约 7.4V）、3.5mm 尖端 +V、喇叭功放直出**绝不接 ESP32 / CODEC**。
+2. **必须共地**：S3 GND + ES8388 GND + 电台 GND 三者连通，否则串口乱码、音频无声。
+3. **PTT 线不能直接接 GND**（等于一直发射），必须由 GPIO15 经 1kΩ 控制（低电平发射、高阻释放，不需要三极管）。
+4. **断电操作**：所有焊接 / 插拔都在电台与 ESP32 断电状态下进行。
+
+> 高清大图版（含 K 头引脚剖面图、音频链路流程图、故障排查表）见 **`docs/硬件接线图文指南.html`**（双击用浏览器打开）；纯文字版见 `docs/接线指南.md`。引脚定义以 `firmware_source/platformio.ini` 的 `[env:esp32s3_n16r8]` 为准。
 
 ### 2. 给电台刷 CAT 固件（硬性前提，K5/K6/K1 都要做）
 
