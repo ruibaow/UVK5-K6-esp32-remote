@@ -23,6 +23,20 @@
 - 一键配网（AP 热点 `UVK5-XXXXXX`），WiFi 配置保存在 NVS
 - 掉线重连、两级 PTT 模式（点动 / 自锁）、看门狗保护
 
+## 效果展示
+
+**浏览器 WebUI**（屏幕镜像 + 全键位 + PTT + 接收增益，手机实测）：
+
+![WebUI 界面截图](assets/webui-preview.jpg)
+
+**实物连接**（UV-K5 + ESP32-S3 + ES8388，尾部散线按触点焊接）：
+
+![实物接线照片](assets/hardware-setup.jpg)
+
+**运行演示视频**（点开观看，GitHub 会在文件页内播放）：
+
+[▶ 点击观看演示视频 demo.mp4](assets/demo.mp4)
+
 ## 系统结构
 
 ```
@@ -47,6 +61,7 @@
 ├── NOTICE.md                      版权与第三方组件声明（务必先读）
 ├── README.md                      本文件
 ├── .gitignore
+├── assets/                        展示素材（WebUI 截图 / 实物接线照 / 演示视频）
 ├── firmware/                      编译好的 ESP32 固件（bin）
 │   ├── ESP32-ES8388-RADIO-v1.66-SIGNED.bin   ★ 当前推荐，含 Designed by BI4IXO 署名
 │   └── ESP32-ES8388-RADIO-v1.66-NFLOCK.bin     历史版本
