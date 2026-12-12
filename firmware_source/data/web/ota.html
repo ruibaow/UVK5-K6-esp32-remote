@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>UV-K5 固件升级</title>
+<style>
+* { box-sizing:border-box; margin:0; padding:0; }
+body {
+  min-height:100vh;
+  background: linear-gradient(135deg,#c8dff5,#e8f0fb 50%,#d0eaff);
+  font-family: -apple-system,"Microsoft YaHei",Arial,sans-serif;
+  color:#1a2a3a; padding:20px 12px;
+}
+.card {
+  max-width:420px; margin:0 auto; padding:18px;
+  background:rgba(255,255,255,0.62); border:1px solid rgba(255,255,255,0.7);
+  border-radius:20px; box-shadow:0 8px 32px rgba(80,120,200,0.18);
+  backdrop-filter:blur(18px) saturate(1.6);
+}
+h1 { font-size:20px; color:#0a5fa0; margin-bottom:4px; }
+.sub { font-size:11px; color:#7a9aba; margin-bottom:14px; }
+label { display:block; font-size:12px; color:#3a5a7a; margin:10px 0 4px; }
+input[type=file] { width:100%; font-size:13px; }
+button {
+  width:100%; margin-top:14px; padding:11px;
+  background:linear-gradient(135deg,#1a7fcb,#3aabff); color:#fff;
+  border:none; border-radius:10px; font-size:15px; font-weight:600; cursor:pointer;
+}
+button:disabled { opacity:0.55; cursor:not-allowed; }
+.bar { height:14px; margin-top:14px; border-radius:8px; background:#dbe9f8; overflow:hidden; display:none; }
+.bar.show { display:block; }
+.bar > div { height:100%; width:0%; background:linear-gradient(90deg,#1a7fcb,#3aabff); transition:width 0.15s; }
+.status { margin-top:12px; font-size:13px; min-height:18px; white-space:pre-line; }
+.ok { color:#0ea371; } .err { color:#e03535; }
+.info { font-size:12px; color:#7a9aba; margin-top:14px; line-height:1.7; }
+a.back { display:inline-block; margin-top:14px; font-size:13px; color:#1a7fcb; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>固件升级 (OTA)</h1>
+  <div class="sub">当前: <span id="mode">检测中...</span></div>
+
+  <label>选择固件文件 (.bin)</label>
+  <input type="file" id="file" accept=".bin,application/octet-stream">
+
+  <button id="up">开始升级</button>
+  <div class="bar" id="bar"><div id="fill"></div></div>
+  <div class="status" id="status"></div>
+
+  <div class="info">
+    固件文件位于编译目录 <b>.pio/build/esp32dev/firmware.bin</b>。<br>
+    上传完成后设备会自动重启, 期间<b>切勿断电</b>。<br>
+    升级失败时设备会保留原固件并可重试。
+  </div>
+  <a class="back" href="/">← 返回控制界面</a>
+</div>
+
+<script>
+var TOKEN_KEY = 'uvk5_token';
+var elFile = document.getElementById('file');
+var elUp = document.getElementById('up');
+var elBar = document.getElementById('bar');
+var elFill = document.getElementById('fill');
+var elStatus = document.getElementById('status');
+
+function setStatus(msg, cls){ elStatus.className = 'status ' + (cls||''); elStatus.textContent = msg; }
+
+fetch('/api/state').then(function(r){return r.json();})
+  .then(function(s){ document.getElementById('mode').textContent = s.mode || '未知'; })
+  .catch(function(){});
+
+elUp.onclick = function(){
+  var f = elFile.files && elFile.files[0];
+  if(!f){ setStatus('请先选择 .bin 固件文件', 'err'); return; }
+  if(!/\.bin$/i.test(f.name) && !confirm('文件不是 .bin，确定继续？')) return;
+
+  var token = localStorage.getItem(TOKEN_KEY) || '';
+  var fd = new FormData();
+  fd.append('firmware', f, f.name);
+
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/ota?token=' + encodeURIComponent(token));
+
+  elUp.disabled = true;
+  elBar.className = 'bar show';
+  elFill.style.width = '0%';
+  setStatus('正在上传 ' + f.name + ' …');
+
+  xhr.upload.onprogress = function(e){
+    if(e.lengthComputable){
+      var pct = Math.round(e.loaded / e.total * 100);
+      elFill.style.width = pct + '%';
+      setStatus('上传中 ' + pct + '%（' + Math.round(e.loaded/1024) + ' / ' + Math.round(e.total/1024) + ' KB）');
+    }
+  };
+  xhr.onload = function(){
+    elUp.disabled = false;
+    if(xhr.status === 401){ setStatus('❌ 访问口令错误，无法升级', 'err'); return; }
+    if(xhr.status === 200 && xhr.responseText === 'OK'){
+      setStatus('✅ 升级成功，设备正在重启…\n请稍候约 15 秒后用原来的地址重新打开界面。', 'ok');
+    } else {
+      setStatus('❌ 升级失败：' + (xhr.responseText || ('HTTP ' + xhr.status)), 'err');
+    }
+  };
+  xhr.onerror = function(){
+    elUp.disabled = false;
+    setStatus('❌ 上传中断，请检查网络后重试', 'err');
+  };
+  xhr.send(fd);
+};
+</script>
+</body>
+</html>

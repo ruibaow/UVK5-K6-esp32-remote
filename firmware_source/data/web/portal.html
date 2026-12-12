@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>UV-K5 WiFi 配置</title>
+<style>
+* { box-sizing:border-box; margin:0; padding:0; }
+body {
+  min-height:100vh;
+  background: linear-gradient(135deg,#c8dff5,#e8f0fb 50%,#d0eaff);
+  font-family: -apple-system,"Microsoft YaHei",Arial,sans-serif;
+  color:#1a2a3a; padding:20px 12px;
+}
+.card {
+  max-width:400px; margin:0 auto; padding:16px;
+  background:rgba(255,255,255,0.6); border:1px solid rgba(255,255,255,0.7);
+  border-radius:20px; box-shadow:0 8px 32px rgba(80,120,200,0.18);
+  backdrop-filter:blur(18px) saturate(1.6);
+}
+h1 { font-size:20px; color:#0a5fa0; margin-bottom:4px; }
+.sub { font-size:11px; color:#7a9aba; margin-bottom:14px; }
+label { display:block; font-size:12px; color:#3a5a7a; margin:10px 0 3px; }
+input, select {
+  width:100%; padding:8px 10px; font-size:14px;
+  border:1px solid #b8d0ea; border-radius:10px;
+  background:rgba(255,255,255,0.7); color:#1a2a3a; outline:none;
+}
+input:focus { border-color:#1a7fcb; }
+button {
+  width:100%; margin-top:14px; padding:10px;
+  background:linear-gradient(135deg,#1a7fcb,#3aabff); color:#fff;
+  border:none; border-radius:10px; font-size:14px; font-weight:600; cursor:pointer;
+}
+.result { margin-top:12px; font-size:13px; min-height:18px; display:none; }
+.ok { color:#0ea371; display:block; } .err { color:#e03535; display:block; }
+.info { font-size:12px; color:#7a9aba; margin-top:12px; line-height:1.6; }
+.row { display:flex; gap:8px; }
+.row input { flex:1; min-width:0; }
+.scanBtn { width:auto; margin-top:0; padding:0 14px; white-space:nowrap; flex:none; }
+.netlist { margin-top:6px; max-height:210px; overflow:auto; display:none;
+  border:1px solid #b8d0ea; border-radius:10px; background:rgba(255,255,255,0.85); }
+.netlist.show { display:block; }
+.netitem { padding:9px 10px; font-size:13px; cursor:pointer;
+  display:flex; justify-content:space-between; gap:8px; align-items:center;
+  border-bottom:1px solid #e6f0fa; }
+.netitem:last-child { border-bottom:none; }
+.netitem:hover { background:#e8f3ff; }
+.netitem .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.netitem .bar { color:#1a7fcb; letter-spacing:-2px; font-size:12px; flex:none; }
+.tip { font-size:11px; color:#7a9aba; margin-top:8px; }
+.known { border:1px solid #b8d0ea; border-radius:10px; background:rgba(255,255,255,0.85); overflow:hidden; }
+.known-empty { padding:8px 10px; font-size:12px; color:#9ab0c8; }
+.known-item { display:flex; justify-content:space-between; align-items:center; gap:8px;
+  padding:8px 10px; font-size:13px; border-bottom:1px solid #e6f0fa; }
+.known-item:last-child { border-bottom:none; }
+.known-item .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.known-item .active { color:#0ea371; font-weight:600; }
+.known-item .del { width:auto; margin:0; padding:4px 10px; font-size:12px;
+  background:#fdeeee; color:#e03535; border:1px solid #f0d0d0; border-radius:8px; }
+.overlay {
+  position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+  background:rgba(20,40,70,0.45); backdrop-filter:blur(4px); padding:20px; z-index:50;
+}
+.overlay.show { display:flex; }
+.modal {
+  max-width:360px; width:100%; padding:22px 20px; text-align:center;
+  background:#fff; border-radius:20px; box-shadow:0 16px 48px rgba(20,50,90,0.35);
+}
+.modal h2 { font-size:18px; color:#0a5fa0; margin-bottom:10px; }
+.modal p { font-size:13px; color:#3a5a7a; line-height:1.7; }
+.modal a { color:#1a7fcb; word-break:break-all; }
+.spin {
+  width:34px; height:34px; margin:0 auto 14px;
+  border:4px solid #d6e8fb; border-top-color:#1a7fcb; border-radius:50%;
+  animation:uvk5spin 0.9s linear infinite;
+}
+@keyframes uvk5spin { to { transform:rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>UV-K5 WiFi 配置</h1>
+  <div class="sub">当前模式: <span id="mode">检测中...</span></div>
+
+  <label>WiFi 名称 (SSID)</label>
+  <div class="row">
+    <input type="text" id="ssid" placeholder="点“扫描”选择或手动输入">
+    <button type="button" class="scanBtn" onclick="scan(this)">扫描</button>
+  </div>
+  <div id="netlist" class="netlist"></div>
+  <label>WiFi 密码</label>
+  <div class="row">
+    <input type="password" id="pass" placeholder="WiFi 密码 (开放网络可留空)">
+    <button type="button" class="scanBtn" id="pw-eye" title="显示/隐藏密码">👁</button>
+  </div>
+  <label>WebUI 访问口令 (默认 uvk5admin)</label>
+  <input type="text" id="token" value="uvk5admin">
+  <label>设备名 (局域网访问 uvk5.local)</label>
+  <input type="text" id="hostname" value="uvk5">
+
+  <label>已保存的网络 (按顺序自动尝试)</label>
+  <div id="known" class="known"><div class="known-empty">无</div></div>
+
+  <button onclick="save()">保存并连接</button>
+  <div class="result" id="result"></div>
+
+  <div class="info">
+    保存后设备会<b>自动重启</b>并连接该 WiFi。连接成功后, 同一 WiFi 下访问
+    <b>http://uvk5.local</b> 或设备 IP 打开控制界面。<br>
+    若连不上（密码错误/信号弱），设备会自动重新开启配置热点, 重新连接即可再配置。
+  </div>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="modal">
+    <div class="spin" id="spin"></div>
+    <h2 id="ovTitle">正在保存…</h2>
+    <p id="ovMsg"></p>
+  </div>
+</div>
+
+<script>
+var state = { hostname:'uvk5', ap_ssid:'UVK5-XXXX', sta_ip:'' };
+fetch('/api/state').then(function(r){return r.json();})
+  .then(function(s){
+    document.getElementById('mode').textContent = s.mode || '未知';
+    if(s.hostname) state.hostname = s.hostname;
+    if(s.ap_ssid)  state.ap_ssid  = s.ap_ssid;
+    if(s.sta_ip)   state.sta_ip   = s.sta_ip;
+  }).catch(function(){});
+
+function overlay(title, msg, spinning){
+  document.getElementById('ovTitle').textContent = title;
+  document.getElementById('ovMsg').innerHTML = msg;
+  document.getElementById('spin').style.display = spinning ? 'block' : 'none';
+  document.getElementById('overlay').className = 'overlay show';
+}
+
+function save(){
+  var ssid = document.getElementById('ssid').value.trim();
+  var body = {
+    ssid: ssid,
+    pass: document.getElementById('pass').value,
+    token: document.getElementById('token').value,
+    hostname: document.getElementById('hostname').value
+  };
+  if(!ssid){ show('请输入 WiFi 名称','err'); return; }
+  if(!body.pass && !confirm('密码为空。\n\n确认该 WiFi 是开放网络（无密码）吗？\n若不是，请返回填写密码。')) return;
+
+  var h  = escHtml(state.hostname);
+  var ap = escHtml(state.ap_ssid);
+  var ip = state.sta_ip ? escHtml(state.sta_ip) : '';
+
+  overlay('正在保存…', '正在把配置写入设备…', true);
+  fetch('/api/wifi',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  }).then(function(r){return r.json();})
+    .then(function(d){
+      if(d.ok){
+        overlay('✅ 已保存, 正在重启',
+          '设备正在重启并连接 WiFi「' + escHtml(ssid) + '」…<br><br>' +
+          '连接成功后, 在同一 WiFi 下访问：<br>' +
+          '<b>http://' + h + '.local</b>' + (ip ? '<br>或 <b>http://' + ip + '</b>' : '') +
+          '<br><br>若连不上, 设备会自动重新开启热点 <b>' + ap + '</b>，<br>重新连接它即可再次配置。',
+          true);
+      } else {
+        document.getElementById('overlay').className = 'overlay';
+        show('❌ ' + (d.msg || '保存失败'), 'err');
+      }
+    })
+    .catch(function(){
+      // 设备可能已重启, 连接在响应到达前被切断; 视为已提交
+      overlay('配置已提交',
+        '未收到设备确认, 设备可能正在重启连接 WiFi…<br><br>' +
+        '请稍候约 10 秒：<br>' +
+        '• 已连上你家 WiFi → 访问 <b>http://' + h + '.local</b>' + (ip ? ' 或 <b>http://' + ip + '</b>' : '') + '<br>' +
+        '• 连不上 → 重新连接热点 <b>' + ap + '</b> 再配置',
+        false);
+    });
+}
+function show(msg,cls){
+  var e=document.getElementById('result');
+  e.className='result '+cls; e.textContent=msg;
+}
+
+function escHtml(s){
+  return String(s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+function renderNetworks(list, arr){
+  arr.sort(function(a,b){ return b.rssi - a.rssi; });
+  list.innerHTML = '';
+  arr.forEach(function(n){
+    var lvl = n.rssi > -60 ? 4 : n.rssi > -70 ? 3 : n.rssi > -80 ? 2 : 1;
+    var bars = ['▁','▃','▅','▇'].slice(0, lvl).join('');
+    var d = document.createElement('div');
+    d.className = 'netitem';
+    d.innerHTML = '<span class="nm">' + (n.enc ? '🔒 ' : '') + escHtml(n.ssid) +
+                  '</span><span class="bar">' + bars + ' ' + n.rssi + '</span>';
+    d.onclick = function(){
+      document.getElementById('ssid').value = n.ssid;
+      list.className = 'netlist';
+      document.getElementById('pass').focus();
+    };
+    list.appendChild(d);
+  });
+}
+
+function fetchScan(url){
+  return fetch(url, {cache:'no-store'}).then(function(r){ return r.json(); });
+}
+
+// ---- 已保存的网络 ----
+function loadKnown(){
+  fetch('/api/known',{cache:'no-store'}).then(function(r){ return r.json(); })
+    .then(renderKnown).catch(function(){});
+}
+function renderKnown(arr){
+  var box = document.getElementById('known');
+  box.innerHTML = '';
+  if(!arr || !arr.length){ box.innerHTML = '<div class="known-empty">无</div>'; return; }
+  arr.forEach(function(n,i){
+    var d = document.createElement('div');
+    d.className = 'known-item';
+    d.innerHTML = '<span class="nm">' + (i+1) + '. ' + escHtml(n.ssid) +
+                  (n.active ? ' <b class="active">已连接</b>' : '') + '</span>' +
+                  '<button type="button" class="del">删除</button>';
+    d.querySelector('.del').onclick = function(){
+      if(!confirm('删除已保存的 WiFi：' + n.ssid + ' ?')) return;
+      fetch('/api/forget',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({ssid:n.ssid})}).then(loadKnown).catch(function(){});
+    };
+    box.appendChild(d);
+  });
+}
+
+// ---- 密码显示/隐藏 ----
+document.getElementById('pw-eye').onclick = function(){
+  var p = document.getElementById('pass');
+  if(p.type === 'password'){ p.type = 'text'; this.textContent = '🙈'; }
+  else { p.type = 'password'; this.textContent = '👁'; }
+};
+
+loadKnown();
+
+function scan(btn){
+  var list = document.getElementById('netlist');
+  list.className = 'netlist show';
+  list.innerHTML = '<div class="netitem"><span class="nm">读取中…</span></div>';
+  if(btn){ btn.disabled = true; btn.textContent = '…'; }
+
+  // 优先用开机缓存(瞬时, 不会让手机掉线); 若为空再现场扫描一次
+  fetchScan('/api/scan')
+    .then(function(arr){
+      if(arr && arr.length){ renderNetworks(list, arr); return null; }
+      list.innerHTML = '<div class="netitem"><span class="nm">正在扫描…（约 2~3 秒）</span></div>';
+      return fetchScan('/api/scan?live=1').then(function(a2){
+        if(a2 && a2.length) renderNetworks(list, a2);
+        else list.innerHTML = '<div class="netitem"><span class="nm">未发现网络，可手动输入</span></div>';
+      });
+    })
+    .catch(function(){
+      list.innerHTML = '<div class="netitem"><span class="nm">扫描失败，请重试</span></div>';
+    })
+    .then(function(){
+      if(btn){ btn.disabled = false; btn.textContent = '扫描'; }
+    });
+}
+</script>
+</body>
+</html>

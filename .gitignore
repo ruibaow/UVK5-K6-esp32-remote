@@ -1,0 +1,47 @@
+# PlatformIO 构建产物（体积大、含本机绝对路径，不入库）
+.pio/
+.pio*/
+build/
+.pioenvs/
+.piolibdeps/
+
+# 编译中间文件
+*.o
+*.elf
+*.a
+*.map
+*.bin.map
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.pyo
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 日志与临时
+*.log
+*.tmp
+*.bak
+*.bak_*
+*.orig
+~$*
+
+# 抓包 / 调试数据（若自行调试产生）
+*_capture*.txt
+*_pcmgrab*.wav
+*抓包*
+
+# 证书私钥：演示私钥在 tls_cert.h 内联，独立的 key.pem 不要入库
+key.pem
+*.key
+cert.pem
+
+# 注意：firmware/ 下的 *.bin 和 radio_firmware/ 下的第三方固件 bin 是要发布的，
+#       上面的规则不影响它们（没有全局忽略 *.bin）。

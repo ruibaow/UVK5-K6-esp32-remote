@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>硬件接线图文指南 · UV-K5 远程控制器</title>
+<style>
+  :root{
+    --bg:#f4f7fa; --card:#ffffff; --ink:#1e293b; --sub:#64748b;
+    --navy:#163658; --accent:#0d8a9e; --line:#dbe4ee;
+    --rx:#2563eb; --tx:#ea580c; --warn:#d97706; --danger:#dc2626;
+    --i2c:#7c3aed; --i2s:#0891b2; --cat:#059669; --ptt:#e11d48; --gnd:#94a3b8;
+    --shadow:0 2px 12px rgba(22,54,88,.07);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.7;font-size:15px}
+  .wrap{max-width:1040px;margin:0 auto;padding:0 20px 60px}
+  header{background:linear-gradient(135deg,#163658,#1e5a7a);color:#fff;padding:38px 20px 32px;
+    text-align:center;border-radius:0 0 26px 26px;box-shadow:var(--shadow)}
+  header h1{margin:0 0 8px;font-size:30px;letter-spacing:.5px}
+  header p{margin:0;opacity:.9;font-size:15px}
+  .badges{margin-top:16px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .badge{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);
+    padding:5px 14px;border-radius:20px;font-size:13px}
+  .card{background:var(--card);border-radius:16px;padding:24px 26px;margin:22px 0;
+    box-shadow:var(--shadow);border:1px solid var(--line)}
+  h2{font-size:21px;color:var(--navy);margin:0 0 6px;display:flex;align-items:center;gap:10px}
+  h2 .n{background:var(--navy);color:#fff;width:30px;height:30px;border-radius:9px;
+    display:inline-flex;align-items:center;justify-content:center;font-size:15px;flex:none}
+  .lead{color:var(--sub);margin:0 0 18px;font-size:14px}
+  .note{background:#eef6f9;border-left:4px solid var(--accent);padding:12px 16px;
+    border-radius:0 10px 10px 0;margin:14px 0;font-size:14px}
+  .warn{background:#fff7e6;border-left:4px solid var(--warn);padding:12px 16px;
+    border-radius:0 10px 10px 0;margin:14px 0;font-size:14px}
+  .danger{background:#fef2f2;border-left:4px solid var(--danger);padding:12px 16px;
+    border-radius:0 10px 10px 0;margin:14px 0;font-size:14px}
+  svg{display:block;width:100%;height:auto;margin:8px 0}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{background:#f1f5f9;color:var(--navy);font-weight:600;white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  code{background:#eef2f7;padding:2px 7px;border-radius:6px;font-family:ui-monospace,Consolas,monospace;
+    font-size:13px;color:#0f3a5c}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;margin-top:14px}
+  .tile{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:#fbfdff}
+  .tile .t{font-weight:700;color:var(--navy);font-size:14px;margin-bottom:4px;display:flex;gap:8px;align-items:center}
+  .tile .d{font-size:13px;color:var(--sub)}
+  .dot{width:10px;height:10px;border-radius:50%;flex:none}
+  .steps{counter-reset:s;margin:14px 0 0;padding:0;list-style:none}
+  .steps li{counter-increment:s;position:relative;padding:12px 16px 12px 52px;margin-bottom:10px;
+    background:#fbfdff;border:1px solid var(--line);border-radius:12px;font-size:14px}
+  .steps li::before{content:counter(s);position:absolute;left:14px;top:12px;width:26px;height:26px;
+    background:var(--accent);color:#fff;border-radius:8px;display:flex;align-items:center;
+    justify-content:center;font-weight:700;font-size:14px}
+  .steps li b{color:var(--navy)}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--sub);margin:10px 0 0}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .legend i{width:14px;height:4px;border-radius:3px;display:inline-block}
+  footer{text-align:center;color:var(--sub);font-size:13px;padding:26px 20px 0}
+  @media print{body{background:#fff}.card{box-shadow:none;break-inside:avoid}header{border-radius:0}}
+</style>
+</head>
+<body>
+<header>
+  <h1>硬件接线图文指南</h1>
+  <p>ESP32-S3 N16R8 + ES8388 音频模块 + UV-K5 / K6（经典 DOCK）· 对应固件 v1.57-DOT90</p>
+  <div class="badges">
+    <span class="badge">免拆机 · K 头接线</span>
+    <span class="badge">四组线：CAT / I2S / PTT / 共地</span>
+    <span class="badge">引脚以 platformio.ini 为准</span>
+  </div>
+</header>
+
+<div class="wrap">
+
+<div class="card">
+  <h2><span class="n">1</span>先看懂整体：三台设备怎么连</h2>
+  <p class="lead">ESP32 是"大脑"（发 CAT 命令、跑 WebUI），ES8388 是"耳朵和嘴"（音频编解码），电台是"被控对象"。三者之间一共四组线。</p>
+  <svg viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,PingFang SC,Microsoft YaHei,sans-serif">
+    <defs>
+      <marker id="ar" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L9,3 L0,6 Z" fill="#475569"/>
+      </marker>
+    </defs>
+    <!-- 设备框 -->
+    <rect x="330" y="18" width="240" height="118" rx="14" fill="#e8f1f8" stroke="#163658" stroke-width="2"/>
+    <text x="450" y="46" text-anchor="middle" font-size="17" font-weight="700" fill="#163658">ESP32-S3 N16R8</text>
+    <text x="450" y="68" text-anchor="middle" font-size="12" fill="#475569">大脑 · CAT 主叫方 · HTTPS WebUI</text>
+    <text x="450" y="92" text-anchor="middle" font-size="12" fill="#334155">GPIO4/5 = CAT 串口　GPIO15 = PTT</text>
+    <text x="450" y="114" text-anchor="middle" font-size="12" fill="#334155">GPIO12/11/9/10/46 = I2S　14/13 = I2C</text>
+
+    <rect x="30" y="318" width="280" height="150" rx="14" fill="#eef7f9" stroke="#0d8a9e" stroke-width="2"/>
+    <text x="170" y="346" text-anchor="middle" font-size="17" font-weight="700" fill="#0d5f6d">ES8388 音频模块</text>
+    <text x="170" y="368" text-anchor="middle" font-size="12" fill="#475569">耳朵和嘴 · I2C 配置 + I2S 音频</text>
+    <text x="170" y="392" text-anchor="middle" font-size="12" fill="#334155">LIN2/RIN2 = 线路输入（听电台）</text>
+    <text x="170" y="414" text-anchor="middle" font-size="12" fill="#334155">LOUT2/ROUT2 = 输出（说话 / 喇叭）</text>
+    <text x="170" y="440" text-anchor="middle" font-size="12" fill="#334155">NS4150B 功放 PEN = GPIO3</text>
+
+    <rect x="590" y="318" width="280" height="150" rx="14" fill="#f0f8f4" stroke="#059669" stroke-width="2"/>
+    <text x="730" y="346" text-anchor="middle" font-size="17" font-weight="700" fill="#046c4e">UV-K5 / K6 电台</text>
+    <text x="730" y="368" text-anchor="middle" font-size="12" fill="#475569">被控对象 · 必须刷经典 DOCK 固件</text>
+    <text x="730" y="392" text-anchor="middle" font-size="12" fill="#334155">2.5mm：AF 音频 / TXD / GND</text>
+    <text x="730" y="414" text-anchor="middle" font-size="12" fill="#334155">3.5mm：MIC / RXD+PTT</text>
+    <text x="730" y="440" text-anchor="middle" font-size="12" fill="#334155">K 头引出，免拆机</text>
+
+    <!-- ESP32 <-> ES8388 -->
+    <path d="M390 136 C300 180 210 250 190 316" fill="none" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#ar)"/>
+    <rect x="196" y="206" width="176" height="46" rx="8" fill="#fff" stroke="#7c3aed"/>
+    <text x="284" y="224" text-anchor="middle" font-size="12" font-weight="700" fill="#7c3aed">I2C 控制</text>
+    <text x="284" y="242" text-anchor="middle" font-size="11" fill="#475569">SDA=14　SCL=13</text>
+
+    <path d="M470 136 C420 190 350 260 300 316" fill="none" stroke="#0891b2" stroke-width="2.5" marker-end="url(#ar)"/>
+    <rect x="356" y="206" width="170" height="46" rx="8" fill="#fff" stroke="#0891b2"/>
+    <text x="441" y="224" text-anchor="middle" font-size="12" font-weight="700" fill="#0891b2">I2S 音频</text>
+    <text x="441" y="242" text-anchor="middle" font-size="11" fill="#475569">MCK=12 BCK=11 WS=9</text>
+    <text x="441" y="256" text-anchor="middle" font-size="10" fill="#475569">DIN=46 DOUT=10</text>
+
+    <!-- ESP32 <-> 电台 -->
+    <path d="M510 136 C600 180 690 250 710 316" fill="none" stroke="#059669" stroke-width="2.5" marker-end="url(#ar)"/>
+    <rect x="578" y="206" width="176" height="46" rx="8" fill="#fff" stroke="#059669"/>
+    <text x="666" y="224" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">CAT 串口</text>
+    <text x="666" y="242" text-anchor="middle" font-size="11" fill="#475569">GPIO4←TXD　GPIO5→RXD</text>
+
+    <path d="M548 136 C660 175 780 240 810 316" fill="none" stroke="#e11d48" stroke-width="2.5" stroke-dasharray="7 4" marker-end="url(#ar)"/>
+    <rect x="742" y="264" width="148" height="40" rx="8" fill="#fff" stroke="#e11d48"/>
+    <text x="816" y="280" text-anchor="middle" font-size="12" font-weight="700" fill="#e11d48">PTT 触发</text>
+    <text x="816" y="296" text-anchor="middle" font-size="11" fill="#475569">GPIO15 → 1kΩ → PTT</text>
+
+    <!-- ES8388 <-> 电台 音频 -->
+    <path d="M310 470 C400 492 560 492 640 470" fill="none" stroke="#ea580c" stroke-width="2.5" marker-end="url(#ar)"/>
+    <rect x="386" y="452" width="196" height="42" rx="8" fill="#fff" stroke="#ea580c"/>
+    <text x="484" y="469" text-anchor="middle" font-size="12" font-weight="700" fill="#ea580c">音频两路（经 K 头）</text>
+    <text x="484" y="486" text-anchor="middle" font-size="11" fill="#475569">AF 隔直进 LIN2　MIC 隔直出 LOUT2</text>
+  </svg>
+  <div class="legend">
+    <span><i style="background:#7c3aed"></i>I2C 控制</span>
+    <span><i style="background:#0891b2"></i>I2S 音频</span>
+    <span><i style="background:#059669"></i>CAT 串口</span>
+    <span><i style="background:#e11d48"></i>PTT（低电平触发）</span>
+    <span><i style="background:#ea580c"></i>模拟音频</span>
+  </div>
+  <div class="note">三者的 <b>GND 必须全部连通</b>（S3 GND + ES8388 GND + 电台 GND）。没共地会出现串口乱码、音频无声。</div>
+</div>
+
+<div class="card">
+  <h2><span class="n">2</span>K 头引脚一图看懂（免拆机接法）</h2>
+  <p class="lead">UV-K5 的 K 头是两个插头：<b>2.5mm（小）</b>和 <b>3.5mm（大）</b>。最关键的一句话：<b>GND 只在 2.5mm 的底套上，3.5mm 上没有 GND。</b></p>
+  <svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,PingFang SC,Microsoft YaHei,sans-serif">
+    <!-- 2.5mm -->
+    <text x="225" y="30" text-anchor="middle" font-size="17" font-weight="700" fill="#163658">2.5mm（小插头）</text>
+    <!-- 插头示意 -->
+    <path d="M150 52 L300 52 L300 232 L150 232 Z" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2" rx="10"/>
+    <rect x="162" y="66" width="126" height="44" rx="8" fill="#e0f2fe" stroke="#2563eb" stroke-width="2"/>
+    <rect x="162" y="122" width="126" height="44" rx="8" fill="#dcfce7" stroke="#059669" stroke-width="2"/>
+    <rect x="162" y="178" width="126" height="44" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="2"/>
+    <text x="225" y="94" text-anchor="middle" font-size="14" font-weight="700" fill="#1d4ed8">尖端 Tip</text>
+    <text x="225" y="150" text-anchor="middle" font-size="14" font-weight="700" fill="#047857">中环 Ring</text>
+    <text x="225" y="206" text-anchor="middle" font-size="14" font-weight="700" fill="#334155">底套 Sleeve</text>
+
+    <line x1="288" y1="88" x2="360" y2="88" stroke="#2563eb" stroke-width="2"/>
+    <text x="366" y="84" font-size="13" font-weight="700" fill="#1d4ed8">AF 音频输出（电台 → S3）</text>
+    <text x="366" y="103" font-size="12" fill="#475569">经 1µF 隔直电容 → ES8388 LIN2/RIN2</text>
+
+    <line x1="288" y1="144" x2="360" y2="144" stroke="#059669" stroke-width="2"/>
+    <text x="366" y="140" font-size="13" font-weight="700" fill="#047857">电台串口 TXD</text>
+    <text x="366" y="159" font-size="12" fill="#475569">→ S3 GPIO4（RX）</text>
+
+    <line x1="288" y1="200" x2="360" y2="200" stroke="#475569" stroke-width="2"/>
+    <text x="366" y="196" font-size="13" font-weight="700" fill="#334155">GND（公共地）</text>
+    <text x="366" y="215" font-size="12" fill="#475569">→ S3 GND + ES8388 GND，必须共地</text>
+
+    <!-- 3.5mm -->
+    <text x="680" y="30" text-anchor="middle" font-size="17" font-weight="700" fill="#163658">3.5mm（大插头）</text>
+    <path d="M605 52 L755 52 L755 232 L605 232 Z" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2" rx="10"/>
+    <rect x="617" y="66" width="126" height="44" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+    <rect x="617" y="122" width="126" height="44" rx="8" fill="#ffedd5" stroke="#ea580c" stroke-width="2"/>
+    <rect x="617" y="178" width="126" height="44" rx="8" fill="#dcfce7" stroke="#059669" stroke-width="2"/>
+    <text x="680" y="94" text-anchor="middle" font-size="14" font-weight="700" fill="#b91c1c">尖端 Tip</text>
+    <text x="680" y="150" text-anchor="middle" font-size="14" font-weight="700" fill="#c2410c">中环 Ring</text>
+    <text x="680" y="206" text-anchor="middle" font-size="14" font-weight="700" fill="#047857">底套 Sleeve</text>
+
+    <text x="136" y="90" text-anchor="end" font-size="13" font-weight="700" fill="#dc2626">MIC 偏置 +V</text>
+    <text x="136" y="108" text-anchor="end" font-size="12" fill="#b91c1c">悬空，千万别接！</text>
+    <line x1="142" y1="88" x2="617" y2="88" stroke="#dc2626" stroke-width="2" stroke-dasharray="6 4"/>
+
+    <text x="136" y="146" text-anchor="end" font-size="13" font-weight="700" fill="#ea580c">MIC 输入（S3 → 电台）</text>
+    <text x="136" y="164" text-anchor="end" font-size="12" fill="#475569">ES8388 输出 → 1µF 隔直</text>
+    <line x1="142" y1="144" x2="617" y2="144" stroke="#ea580c" stroke-width="2"/>
+
+    <text x="760" y="196" text-anchor="start" font-size="13" font-weight="700" fill="#047857">电台 RXD + PTT（同一节点）</text>
+    <text x="760" y="214" text-anchor="start" font-size="12" fill="#475569">S3 GPIO5 经 1kΩ；GPIO15 经 1kΩ 同节点</text>
+    <line x1="743" y1="200" x2="758" y2="200" stroke="#059669" stroke-width="2"/>
+
+    <!-- 底部红线 -->
+    <rect x="60" y="268" width="780" height="96" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="84" y="296" font-size="15" font-weight="700" fill="#b91c1c">⚠ 三条接线红线</text>
+    <text x="84" y="320" font-size="13" fill="#7f1d1d">① 3.5mm 尖端 +V 与电台 BAT+（约 7.4V）绝不接 ESP32 / CODEC —— GPIO 只耐 3.3V。</text>
+    <text x="84" y="342" font-size="13" fill="#7f1d1d">② PTT 那根线不能直接接 GND（等于一直发射）；必须由 GPIO15 经 1kΩ 控制。</text>
+    <text x="84" y="360" font-size="13" fill="#7f1d1d">③ 所有焊接 / 插拔都在电台与 ESP32 断电状态下进行。</text>
+  </svg>
+</div>
+
+<div class="card">
+  <h2><span class="n">3</span>引脚速查表（照着接就行）</h2>
+  <p class="lead">下表与 <code>platformio.ini</code> 的 <code>[env:esp32s3_n16r8]</code> 段一致。I2S 两行按<b>源码实证的收发方向</b>表述，避免模块丝印 DO/DI 歧义。</p>
+
+  <h3 style="color:var(--navy);font-size:16px;margin:18px 0 4px">① CAT 串口（UART1）</h3>
+  <table>
+    <tr><th>ESP32-S3</th><th>方向</th><th>接到电台</th><th>备注</th></tr>
+    <tr><td><b>GPIO4</b></td><td>RX（S3 收）</td><td>2.5mm 中环 · 电台 TXD</td><td>交叉接：TX↔RX</td></tr>
+    <tr><td><b>GPIO5</b></td><td>TX（S3 发）</td><td>3.5mm 底套 · 电台 RXD</td><td>建议串 1kΩ 保护</td></tr>
+    <tr><td><b>GND</b></td><td>公共地</td><td>2.5mm 底套 · 电台 GND</td><td>必须共地</td></tr>
+  </table>
+
+  <h3 style="color:var(--navy);font-size:16px;margin:18px 0 4px">② ES8388 音频模块（I2C + I2S）</h3>
+  <table>
+    <tr><th>功能</th><th>ES8388 模块脚</th><th>ESP32-S3 GPIO</th><th>说明</th></tr>
+    <tr><td>I2C 控制</td><td>SDA / SCL</td><td><b>14 / 13</b></td><td>模块 I2C 地址实测 0x10</td></tr>
+    <tr><td>I2S 时钟</td><td>MCK / BCK / WS</td><td><b>12 / 11 / 9</b></td><td>MCLK = 2.048MHz（8kHz×256）</td></tr>
+    <tr><td>I2S <b>发送</b></td><td>数据<b>输入</b>脚（模块 DIN / DI）</td><td><b>GPIO10</b></td><td>S3 DOUT → 模块输入</td></tr>
+    <tr><td>I2S <b>接收</b></td><td>数据<b>输出</b>脚（模块 DOUT / DO）</td><td><b>GPIO46</b></td><td>S3 DIN ← 模块输出</td></tr>
+    <tr><td>功放使能</td><td>PEN（NS4150B）</td><td><b>GPIO3</b></td><td>高电平开启</td></tr>
+    <tr><td>电源</td><td>VCC / GND</td><td><b>5V / GND</b></td><td>模块需 5V 供电</td></tr>
+  </table>
+  <div class="warn">
+    <b>关于 DO / DI 的丝印歧义：</b>各厂家 ES8388 模块丝印方向不统一，有的"DO"指"模块数据输出"，有的指"数据输出到模块（即模块输入）"。<br>
+    以<b>收发方向</b>为准绝对不会错：<b>GPIO10 是 ESP32 的发送脚，接模块的数据输入；GPIO46 是 ESP32 的接收脚，接模块的数据输出。</b><br>
+    对应源码 <code>audio_io_s3.cpp</code> 中的 <code>.dout = ES8389_DOUT(10)</code>、<code>.din = ES8389_DIN(46)</code>。
+  </div>
+
+  <h3 style="color:var(--navy);font-size:16px;margin:18px 0 4px">③ PTT 与恢复键</h3>
+  <table>
+    <tr><th>ESP32-S3</th><th>功能</th><th>接法</th></tr>
+    <tr><td><b>GPIO15</b></td><td>PTT</td><td>经 1kΩ → K 头 PTT 线（低电平发射、高阻释放，<b>不需要三极管</b>）</td></tr>
+    <tr><td><b>GPIO0</b></td><td>BOOT 键</td><td>板载；长按 5 秒清 WiFi 配置</td></tr>
+  </table>
+</div>
+
+<div class="card">
+  <h2><span class="n">4</span>音频怎么走：两条链路</h2>
+  <p class="lead">音频不接 ESP32 内置 ADC/DAC，全部走 ES8388 codec，8kHz / 20ms / 16bit PCM。看清"听电台"和"对电台说话"是两条独立的路。</p>
+  <svg viewBox="0 0 900 300" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,PingFang SC,Microsoft YaHei,sans-serif">
+    <defs>
+      <marker id="arrx" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L9,3 L0,6 Z" fill="#2563eb"/></marker>
+      <marker id="artx" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L9,3 L0,6 Z" fill="#ea580c"/></marker>
+    </defs>
+    <!-- RX -->
+    <text x="24" y="34" font-size="16" font-weight="700" fill="#2563eb">RX · 听电台（电台 → 浏览器）</text>
+    <g font-size="12" text-anchor="middle">
+      <rect x="24" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+      <text x="85" y="76" font-weight="700" fill="#1d4ed8">电台 K 头</text><text x="85" y="96" fill="#475569">AF 音频输出</text>
+
+      <rect x="176" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+      <text x="237" y="76" font-weight="700" fill="#1d4ed8">隔直电容</text><text x="237" y="96" fill="#475569">1µF</text>
+
+      <rect x="328" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+      <text x="389" y="76" font-weight="700" fill="#1d4ed8">ES8388</text><text x="389" y="96" fill="#475569">LIN2/RIN2 输入</text>
+
+      <rect x="480" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+      <text x="541" y="76" font-weight="700" fill="#1d4ed8">I2S → S3</text><text x="541" y="96" fill="#475569">16bit PCM 抓帧</text>
+
+      <rect x="632" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+      <text x="693" y="76" font-weight="700" fill="#1d4ed8">WSS 推送</text><text x="693" y="96" fill="#475569">321B / 帧</text>
+
+      <rect x="784" y="52" width="92" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+      <text x="830" y="76" font-weight="700" fill="#1d4ed8">浏览器</text><text x="830" y="96" fill="#475569">WebAudio</text>
+    </g>
+    <g stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrx)">
+      <line x1="146" y1="81" x2="174" y2="81"/><line x1="298" y1="81" x2="326" y2="81"/>
+      <line x1="450" y1="81" x2="478" y2="81"/><line x1="602" y1="81" x2="630" y2="81"/>
+      <line x1="754" y1="81" x2="782" y2="81"/>
+    </g>
+
+    <!-- TX -->
+    <text x="24" y="176" font-size="16" font-weight="700" fill="#ea580c">TX · 对电台说话（浏览器 → 电台）</text>
+    <g font-size="12" text-anchor="middle">
+      <rect x="24" y="194" width="122" height="58" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+      <text x="85" y="218" font-weight="700" fill="#c2410c">浏览器麦克风</text><text x="85" y="238" fill="#475569">AudioWorklet</text>
+
+      <rect x="176" y="194" width="122" height="58" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+      <text x="237" y="218" font-weight="700" fill="#c2410c">WSS 接收</text><text x="237" y="238" fill="#475569">321B / 帧</text>
+
+      <rect x="328" y="194" width="122" height="58" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+      <text x="389" y="218" font-weight="700" fill="#c2410c">S3 → I2S</text><text x="389" y="238" fill="#475569">PCM 直出</text>
+
+      <rect x="480" y="194" width="122" height="58" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+      <text x="541" y="218" font-weight="700" fill="#c2410c">ES8388 DAC</text><text x="541" y="238" fill="#475569">LOUT2/ROUT2</text>
+
+      <rect x="632" y="194" width="122" height="58" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+      <text x="693" y="218" font-weight="700" fill="#c2410c">隔直电容</text><text x="693" y="238" fill="#475569">1µF</text>
+
+      <rect x="784" y="194" width="92" height="58" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+      <text x="830" y="218" font-weight="700" fill="#c2410c">电台 MIC</text><text x="830" y="238" fill="#475569">3.5mm 中环</text>
+    </g>
+    <g stroke="#ea580c" stroke-width="2.5" marker-end="url(#artx)">
+      <line x1="146" y1="223" x2="174" y2="223"/><line x1="298" y1="223" x2="326" y2="223"/>
+      <line x1="450" y1="223" x2="478" y2="223"/><line x1="602" y1="223" x2="630" y2="223"/>
+      <line x1="754" y1="223" x2="782" y2="223"/>
+    </g>
+
+    <rect x="24" y="272" width="852" height="24" rx="6" fill="#f1f5f9"/>
+    <text x="450" y="288" text-anchor="middle" font-size="12" fill="#475569">板载 NS4150B 功放接在 LOUT2/ROUT2 上，只服务 TX / 本地喇叭，<tspan font-weight="700" fill="#334155">不在 RX 链路上</tspan>。</text>
+  </svg>
+  <div class="note">RX 增益由 WebUI 滑块 1~50 调节，默认 20。</div>
+</div>
+
+<div class="card">
+  <h2><span class="n">5</span>接线顺序（按这个来，最好排查）</h2>
+  <ol class="steps">
+    <li><b>先接串口三根线：</b>GND + GPIO4 + GPIO5。上电看串口日志是否出现 <code>[radio] 固件: 经典 DOCK...</code>，确认电台识别成功。</li>
+    <li><b>再接 ES8388：</b>I2C（14/13）+ I2S（12/11/9/10/46）+ 5V/GND + PEN=GPIO3。开机串口应打印 <code>chip id=0x83 0x89</code>，表示 codec 识别成功。</li>
+    <li><b>最后接 PTT 和音频：</b>GPIO15→1kΩ→PTT；AF 经 1µF 隔直进 LIN2/RIN2；LOUT2/ROUT2 经 1µF 隔直进 MIC。</li>
+    <li><b>整机验证：</b>进 WebUI 调 RX 增益滑块、按 PTT 实测双向语音，看屏幕镜像是否正常刷新。</li>
+  </ol>
+</div>
+
+<div class="card">
+  <h2><span class="n">6</span>接错了？按现象查</h2>
+  <table>
+    <tr><th>现象</th><th>最可能的原因 / 排查</th></tr>
+    <tr><td>网页显示"未连接"</td><td>串口 TX/RX 接反、没共地、电台没开机、电台固件不是经典 DOCK</td></tr>
+    <tr><td>识别不到 ES8388</td><td>I2C 接线错、模块 VCC 没接 5V、SDA/SCL 接反</td></tr>
+    <tr><td>听不到电台声音</td><td>隔直电容没接、ES8388 LIN2/RIN2 接错、RX 增益太低、<b>I2S DIN/DOUT 交叉接反（见第 3 节提示）</b></td></tr>
+    <tr><td>说话电台不出声</td><td>MIC 隔直电容没接、3.5mm 中环接错、功放 PEN 未使能</td></tr>
+    <tr><td>按 PTT 不发射</td><td>PTT 走串口 CAT 命令，需电台固件为 DOCK；检查 GPIO15→1kΩ 接线</td></tr>
+    <tr><td>串口乱码 / 无响应</td><td>部分 UV-K5 批次是单线半双工串口，可把 GPIO5 从 3.5mm 底套改接 2.5mm 中环（与 GPIO4 同节点），固件两种都支持</td></tr>
+  </table>
+</div>
+
+<footer>
+  UV-K5 远程控制器 · 硬件接线图文指南 · 对应固件 v1.57-DOT90<br>
+  引脚依据：<code>02_源码工程/platformio.ini</code> 与 <code>src/audio_io_s3.cpp</code> · 文字版见 <code>接线指南.md</code>
+</footer>
+
+</div>
+</body>
+</html>

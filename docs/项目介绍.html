@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UV-K5 远程控制器 · 项目介绍</title>
+<style>
+  :root{
+    --bg:#f4f7fa; --card:#fff; --ink:#1e293b; --sub:#64748b;
+    --navy:#163658; --accent:#0d8a9e; --line:#dbe4ee;
+    --blue:#2563eb; --orange:#ea580c; --green:#059669; --amber:#d97706; --red:#dc2626;
+    --shadow:0 3px 16px rgba(22,54,88,.08);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.7;font-size:15px}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 20px 60px}
+  header{background:linear-gradient(135deg,#163658 0%,#1e5a7a 55%,#0d8a9e 100%);color:#fff;
+    padding:52px 20px 44px;text-align:center;border-radius:0 0 30px 30px;box-shadow:var(--shadow)}
+  header h1{margin:0 0 10px;font-size:36px;letter-spacing:1px}
+  header .sub{font-size:17px;opacity:.95;max-width:720px;margin:0 auto}
+  .badges{margin-top:22px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .badge{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.32);
+    padding:6px 16px;border-radius:22px;font-size:13px}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;
+    margin:26px auto 0;max-width:900px}
+  .stat{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);
+    border-radius:14px;padding:14px 10px}
+  .stat .v{font-size:26px;font-weight:800;letter-spacing:.5px}
+  .stat .k{font-size:12px;opacity:.88;margin-top:2px}
+  .card{background:var(--card);border-radius:18px;padding:26px 28px;margin:22px 0;
+    box-shadow:var(--shadow);border:1px solid var(--line)}
+  h2{font-size:22px;color:var(--navy);margin:0 0 6px;display:flex;align-items:center;gap:11px}
+  h2 .n{background:linear-gradient(135deg,var(--navy),var(--accent));color:#fff;
+    width:32px;height:32px;border-radius:10px;display:inline-flex;align-items:center;
+    justify-content:center;font-size:15px;flex:none}
+  h3{color:var(--navy);font-size:16px;margin:20px 0 6px}
+  .lead{color:var(--sub);margin:0 0 18px;font-size:14px}
+  svg{display:block;width:100%;height:auto;margin:8px 0}
+  .note{background:#eef6f9;border-left:4px solid var(--accent);padding:12px 16px;
+    border-radius:0 10px 10px 0;margin:14px 0;font-size:14px}
+  .warn{background:#fff7e6;border-left:4px solid var(--amber);padding:12px 16px;
+    border-radius:0 10px 10px 0;margin:14px 0;font-size:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;margin-top:16px}
+  .feat{border:1px solid var(--line);border-radius:14px;padding:16px;background:#fbfdff;
+    transition:transform .15s}
+  .feat:hover{transform:translateY(-2px)}
+  .feat .ico{width:38px;height:38px;border-radius:11px;display:flex;align-items:center;
+    justify-content:center;font-size:20px;margin-bottom:9px}
+  .feat .t{font-weight:700;color:var(--navy);font-size:15px;margin-bottom:3px}
+  .feat .d{font-size:13px;color:var(--sub)}
+  .fw{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+  .fwbox{border-radius:14px;padding:18px;border:2px solid}
+  .fwbox.a{border-color:var(--navy);background:#eef5fa}
+  .fwbox.b{border-color:var(--green);background:#eef9f3}
+  .fwbox .tag{font-size:12px;font-weight:700;padding:3px 10px;border-radius:12px;
+    color:#fff;display:inline-block;margin-bottom:8px}
+  .fwbox.a .tag{background:var(--navy)} .fwbox.b .tag{background:var(--green)}
+  .fwbox h4{margin:0 0 8px;font-size:17px;color:var(--navy)}
+  .fwbox .row{font-size:13px;margin:5px 0}
+  .fwbox .row b{color:#334155}
+  .steps{counter-reset:s;margin:16px 0 0;padding:0;list-style:none}
+  .steps li{counter-increment:s;position:relative;padding:13px 16px 13px 54px;margin-bottom:10px;
+    background:#fbfdff;border:1px solid var(--line);border-radius:12px;font-size:14px}
+  .steps li::before{content:counter(s);position:absolute;left:15px;top:13px;width:27px;height:27px;
+    background:linear-gradient(135deg,var(--navy),var(--accent));color:#fff;border-radius:9px;
+    display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+  .steps li b{color:var(--navy)}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{background:#f1f5f9;color:var(--navy);font-weight:600}
+  tr:last-child td{border-bottom:none}
+  code{background:#eef2f7;padding:2px 7px;border-radius:6px;font-family:ui-monospace,Consolas,monospace;
+    font-size:13px;color:#0f3a5c}
+  .yes{color:var(--green);font-weight:700} .no{color:var(--red);font-weight:700}
+  .mid{color:var(--amber);font-weight:700}
+  .tree{background:#0f2438;color:#cbd5e1;border-radius:14px;padding:18px 22px;
+    font-family:ui-monospace,Consolas,monospace;font-size:13px;line-height:1.85;overflow-x:auto}
+  .tree .hl{color:#7dd3fc;font-weight:700} .tree .cm{color:#64748b}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--sub);margin:10px 0 0}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .legend i{width:14px;height:4px;border-radius:3px;display:inline-block}
+  footer{text-align:center;color:var(--sub);font-size:13px;padding:26px 20px 0}
+  @media print{body{background:#fff}.card{box-shadow:none;break-inside:avoid}header{border-radius:0}}
+</style>
+</head>
+<body>
+<header>
+  <h1>UV-K5 远程控制器</h1>
+  <div class="sub">用一块 ESP32-S3 + 一块 ES8388，把泉盛 UV-K5 / K6 对讲机变成可用手机或浏览器远程操作的网络电台——调频、按 PTT 发射、实时双向语音、电台屏幕镜像。ESP32 独立运行，不需要电脑常开。</div>
+  <div class="badges">
+    <span class="badge">v1.57-DOT90 · 实机验证版</span>
+    <span class="badge">局域网 HTTPS + WSS</span>
+    <span class="badge">免拆机 K 头接线</span>
+    <span class="badge">两端固件齐全 · 可复现</span>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="v">8 kHz</div><div class="k">音频采样率</div></div>
+    <div class="stat"><div class="v">16 bit</div><div class="k">PCM · 321B/帧</div></div>
+    <div class="stat"><div class="v">128×64</div><div class="k">电台屏幕镜像</div></div>
+    <div class="stat"><div class="v">120 s</div><div class="k">PTT 超时保护</div></div>
+    <div class="stat"><div class="v">1 连接</div><div class="k">WSS 单连接 · 新踢旧</div></div>
+  </div>
+</header>
+
+<div class="wrap">
+
+<div class="card">
+  <h2><span class="n">1</span>系统是怎么搭起来的</h2>
+  <p class="lead">一句话概括：<b>浏览器 ⇄ ESP32 ⇄ 电台</b>。ESP32 一边用 HTTPS/WSS 跟浏览器说话，一边用串口 CAT 命令控制电台、用 I2S 跟 ES8388 交换音频。</p>
+  <svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,PingFang SC,Microsoft YaHei,sans-serif">
+    <defs>
+      <marker id="a1" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L9,3 L0,6 Z" fill="#0d8a9e"/></marker>
+      <marker id="a2" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L9,3 L0,6 Z" fill="#059669"/></marker>
+      <marker id="a3" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L9,3 L0,6 Z" fill="#0891b2"/></marker>
+    </defs>
+    <!-- 浏览器 -->
+    <rect x="20" y="120" width="200" height="160" rx="16" fill="#eef5fa" stroke="#163658" stroke-width="2"/>
+    <text x="120" y="152" text-anchor="middle" font-size="17" font-weight="700" fill="#163658">手机 / 浏览器</text>
+    <text x="120" y="178" text-anchor="middle" font-size="12" fill="#475569">WebUI 控制页</text>
+    <text x="120" y="202" text-anchor="middle" font-size="12" fill="#475569">· 频率 / 音量 / 静噪</text>
+    <text x="120" y="224" text-anchor="middle" font-size="12" fill="#475569">· PTT 点动 / 自锁</text>
+    <text x="120" y="246" text-anchor="middle" font-size="12" fill="#475569">· 屏幕镜像 / 双向语音</text>
+    <text x="120" y="270" text-anchor="middle" font-size="11" fill="#0d8a9e">麦克风 · AudioWorklet</text>
+
+    <!-- ESP32 -->
+    <rect x="350" y="90" width="210" height="220" rx="16" fill="#e8f1f8" stroke="#163658" stroke-width="2.5"/>
+    <text x="455" y="124" text-anchor="middle" font-size="18" font-weight="700" fill="#163658">ESP32-S3 N16R8</text>
+    <text x="455" y="148" text-anchor="middle" font-size="12" fill="#475569">独立运行 · 不用电脑</text>
+    <line x1="370" y1="162" x2="540" y2="162" stroke="#cbd5e1"/>
+    <text x="455" y="186" text-anchor="middle" font-size="12" fill="#334155">HTTPS Server + WSS</text>
+    <text x="455" y="208" text-anchor="middle" font-size="12" fill="#334155">CAT 协议栈（0x0801/0803）</text>
+    <text x="455" y="230" text-anchor="middle" font-size="12" fill="#334155">音频增益 / 软压缩</text>
+    <text x="455" y="252" text-anchor="middle" font-size="12" fill="#334155">WiFi AP 配网 + 自签证书</text>
+    <text x="455" y="286" text-anchor="middle" font-size="11" fill="#64748b">16MB Flash · 8MB PSRAM</text>
+
+    <!-- 电台 -->
+    <rect x="680" y="120" width="200" height="160" rx="16" fill="#eef9f3" stroke="#059669" stroke-width="2"/>
+    <text x="780" y="152" text-anchor="middle" font-size="17" font-weight="700" fill="#046c4e">UV-K5 / K6 电台</text>
+    <text x="780" y="178" text-anchor="middle" font-size="12" fill="#475569">经典 DOCK 固件</text>
+    <text x="780" y="202" text-anchor="middle" font-size="12" fill="#475569">· CAT 收命令 / 回显存</text>
+    <text x="780" y="224" text-anchor="middle" font-size="12" fill="#475569">· PTT / 频率 / 信道</text>
+    <text x="780" y="246" text-anchor="middle" font-size="12" fill="#475569">· AF 音频 / MIC 输入</text>
+    <text x="780" y="270" text-anchor="middle" font-size="11" fill="#059669">LOSEHU132H_DOCK.bin</text>
+
+    <!-- ES8388 -->
+    <rect x="350" y="340" width="210" height="52" rx="14" fill="#eef7f9" stroke="#0891b2" stroke-width="2"/>
+    <text x="455" y="364" text-anchor="middle" font-size="15" font-weight="700" fill="#0e7490">ES8388 音频模块</text>
+    <text x="455" y="383" text-anchor="middle" font-size="11" fill="#475569">I2C 配置 · I2S 音频 · NS4150B 功放</text>
+
+    <!-- 连线 -->
+    <path d="M220 200 L348 200" stroke="#0d8a9e" stroke-width="3" marker-end="url(#a1)"/>
+    <path d="M348 216 L220 216" stroke="#0d8a9e" stroke-width="3" marker-end="url(#a1)"/>
+    <rect x="238" y="168" width="104" height="24" rx="6" fill="#fff"/>
+    <text x="290" y="184" text-anchor="middle" font-size="11" font-weight="700" fill="#0d8a9e">HTTPS / WSS</text>
+
+    <path d="M560 200 L678 200" stroke="#059669" stroke-width="3" marker-end="url(#a2)"/>
+    <path d="M678 216 L560 216" stroke="#059669" stroke-width="3" marker-end="url(#a2)"/>
+    <rect x="572" y="168" width="96" height="24" rx="6" fill="#fff"/>
+    <text x="620" y="184" text-anchor="middle" font-size="11" font-weight="700" fill="#059669">UART CAT</text>
+
+    <path d="M455 310 L455 338" stroke="#0891b2" stroke-width="3" marker-end="url(#a3)"/>
+    <rect x="472" y="314" width="96" height="22" rx="6" fill="#fff"/>
+    <text x="520" y="329" text-anchor="middle" font-size="11" font-weight="700" fill="#0891b2">I2S + I2C</text>
+
+    <path d="M560 366 C640 366 660 300 678 270" stroke="#0891b2" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#a3)"/>
+    <text x="628" y="336" text-anchor="middle" font-size="11" fill="#475569">模拟音频（K 头）</text>
+  </svg>
+  <div class="note"><b>为什么不需要电脑常开？</b>所有逻辑都在 ESP32 上：Web 服务器、音频处理、CAT 协议。电脑只负责初次烧录与配网，之后手机浏览器即可操作。</div>
+</div>
+
+<div class="card">
+  <h2><span class="n">2</span>双向语音怎么走</h2>
+  <p class="lead">音频全程 8kHz、20ms 一帧、16bit PCM（321 字节/帧）。TX 和 RX 是两条独立的路，互不干扰。</p>
+  <div class="grid">
+    <div class="feat">
+      <div class="ico" style="background:#eff6ff;color:#2563eb">◀</div>
+      <div class="t">RX · 听电台</div>
+      <div class="d">电台 AF → 1µF 隔直 → ES8388 LIN2/RIN2 → I2S → S3 增益 → 16bit PCM → WSS → 浏览器 WebAudio 播放。增益 WebUI 滑块 1~50 可调（默认 20）。</div>
+    </div>
+    <div class="feat">
+      <div class="ico" style="background:#fff7ed;color:#ea580c">▶</div>
+      <div class="t">TX · 对电台说话</div>
+      <div class="d">浏览器麦克风 → AudioWorklet 采集 → WSS → S3 → I2S → ES8388 DAC（LOUT2/ROUT2）→ 1µF 隔直 → K 头 MIC。PTT 由 GPIO15 经 1kΩ 触发。</div>
+    </div>
+  </div>
+  <div class="warn"><b>发射时屏幕不刷新是设计取舍，不是故障：</b>按 PTT 时固件刻意暂停抓屏，把串口让给发射 key 循环以保护 PTT 起发。所以物理屏上的发射横条不会出现在 WebUI 镜像里，松手后恢复。频率/信号等状态栏走结构化数据，照常更新。</div>
+</div>
+
+<div class="card">
+  <h2><span class="n">3</span>功能一览</h2>
+  <div class="grid">
+    <div class="feat"><div class="ico" style="background:#eef5fa;color:#163658">◉</div><div class="t">局域网 HTTPS + WSS</div><div class="d">全站加密；WSS 单连接，新连接踢旧连接规避 TLS 内存不足。</div></div>
+    <div class="feat"><div class="ico" style="background:#eff6ff;color:#2563eb">≋</div><div class="t">实时双向语音</div><div class="d">8kHz / 20ms / 16bit PCM；RX ES8388 ADC，TX AudioWorklet。</div></div>
+    <div class="feat"><div class="ico" style="background:#eef7f9;color:#0d8a9e">▦</div><div class="t">电台屏幕镜像</div><div class="d">128×64 位图经 0x0803 抓屏，浏览器端 90% 填充点阵美化渲染。</div></div>
+    <div class="feat"><div class="ico" style="background:#f0fdf4;color:#059669">☰</div><div class="t">完整电台控制</div><div class="d">频率 / 信道 / 静噪 / 音量 / 滤波器；PTT 点动与自锁。</div></div>
+    <div class="feat"><div class="ico" style="background:#fff7ed;color:#ea580c">⏱</div><div class="t">PTT 安全保护</div><div class="d">120 秒超时自动释放（含自锁），短时快速通断与断联重连健壮处理。</div></div>
+    <div class="feat"><div class="ico" style="background:#fef2f2;color:#dc2626">⚡</div><div class="t">增益可调</div><div class="d">RX 增益 WebUI 滑块 1~50，实时生效，80ms 节流 + 变更补发。</div></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2><span class="n">4</span>关键：两份固件，两台设备</h2>
+  <p class="lead">这是最容易混淆的一点。本项目需要<b>两端</b>固件配对，缺一不可——发布包里两份都给了。</p>
+  <div class="fw">
+    <div class="fwbox a">
+      <span class="tag">A · ESP32 侧</span>
+      <h4>CAT 主叫方（发命令）</h4>
+      <div class="row"><b>固件：</b><code>01_固件/ESP32-ES8388-RADIO-v1.57-DOT90.bin</code></div>
+      <div class="row"><b>烧到：</b>app 分区 <code>0x10000</code>（不碰 NVS/WiFi）</div>
+      <div class="row"><b>职责：</b>WebUI、音频、发 0x0801 按键 / 0x0803 抓屏</div>
+      <div class="row"><b>作者：</b>本发布包编译并实机烧录验证</div>
+    </div>
+    <div class="fwbox b">
+      <span class="tag">B · 电台侧</span>
+      <h4>CAT 被控方（收命令）</h4>
+      <div class="row"><b>固件：</b><code>05_电台CAT固件/LOSEHU132H_DOCK.bin</code></div>
+      <div class="row"><b>大小：</b>59,046 B（注入 ENABLE_DOCK）</div>
+      <div class="row"><b>职责：</b>收按键、回显存、执行 PTT / 设频</div>
+      <div class="row"><b>来源：</b>原厂 dump + losehu 0.13.2 注入 CAT 编译，脚本可复现</div>
+    </div>
+  </div>
+  <div class="danger" style="background:#fef2f2;border-left:4px solid var(--red);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14px">
+    <b>硬性前提：</b><b>UV-K5 / UV-K6 / UV-K1 三款都能用，但电台原厂固件都没有 CAT，ESP32 控制不了，必须先给电台刷带 DOCK 的对应固件</b>（K5/K6 刷 LOSEHU DOCK 版，K1/V3 刷 Dondji CAT 注入版），同时 ESP32 也要烧本项目固件——两台设备两套固件，缺一不可。<br>
+    <b>另一个坑：</b>标准 DOCK 固件的 0x0803 发的是 1024 字节裸显存，而本项目要的是 PvtTony 改制的 <code>[Diff]+[byte][col][line]</code> 增量格式——刷错固件会屏幕乱码/空白。发布包里的电台固件已匹配这个格式。
+  </div>
+</div>
+
+<div class="card">
+  <h2><span class="n">5</span>五步上手</h2>
+  <ol class="steps">
+    <li><b>买物料：</b>ESP32-S3 N16R8 开发板 + ES8388（带 NS4150B）模块 + <b>UV-K5 / UV-K6 / UV-K1 任一对讲机（都能用，都要刷 CAT 固件）</b> + 2.5mm 三芯线和 3.5mm 三芯线各一根（尾部散线，自己按触点焊） + 电阻电容。详见 <code>04_参考资料/硬件物料清单.md</code> 与图文版 <code>硬件接线图文指南.html</code>。</li>
+    <li><b>接线：</b>CAT 串口 + I2S 音频 + PTT + 共地四组线，照图文指南的引脚表接。</li>
+    <li><b>给电台刷 CAT 固件：</b>自己到 K5Web（k5.vicicode.com）或 Dondji 官网网页刷入 <code>05_电台CAT固件/</code> 里的对应 bin（经典 UV-K5 刷 LOSEHU132H_DOCK.bin，K1/V3 刷 Dondji 注入版），刷前备份 EEPROM；发布包工具箱不刷电台。</li>
+    <li><b>给 ESP32 烧固件：</b>用 <code>01_固件/</code> 里的 v1.57 bin，烧到 app 分区 <code>0x10000</code>。</li>
+    <li><b>配 WiFi 使用：</b>首次上电进 AP 热点 <code>UVK5-XXXXXX</code>（无密码）→ 浏览器 <code>http://192.168.4.1</code> 配 WiFi 与口令（默认 <code>uvk5admin</code>）→ 之后 <code>https://&lt;设备IP&gt;</code> 访问（证书告警点「高级→继续」）。</li>
+  </ol>
+</div>
+
+<div class="card">
+  <h2><span class="n">6</span>机型支持：哪些能用</h2>
+  <table>
+    <tr><th>机型 / 平台</th><th>现成固件能否直接用</th><th>说明</th></tr>
+    <tr><td><b>UV-K5 / UV-K6 经典版</b><br><span style="color:var(--sub);font-size:12px">STM32 平台</span></td><td class="yes">✓ 完全支持</td><td>刷经典 DOCK 固件（nicsure / losehu / egzumer），屏幕镜像、CAT 按键、VFO 读取全部可用。发布包电台固件即为此平台。</td></tr>
+    <tr><td><b>UV-K1 / K5 V3 / K6 V3</b><br><span style="color:var(--sub);font-size:12px">PY32F071 + Dondji/F4HWN</span></td><td class="yes">✓ 刷注入版可用</td><td>现成 K1 固件没有 0x0801/0x0803，不能直接用；但本项目已提供 <code>Dondji-v5.3.1-CAT注入.bin</code>（补齐经典 DOCK 命令），刷入后音频/PTT/屏幕镜像全功能开放。已编译+静态验证，尚未实机验证。</td></tr>
+    <tr><td><b>K10</b></td><td class="no">✗ 无此机型</td><td>K5Web 刷机协议只有 Official / K1 / UVE5 三种，没有 K10；固件市场里"K10"命中只是 SI4732-A10 芯片型号的子串。</td></tr>
+  </table>
+  <div class="note"><b>K5Web（k5.vicicode.com）是给电台刷固件的网站</b>，与本 ESP32 项目是两套独立的东西。机型核实细节见 <code>04_参考资料/电台CAT固件与K5Web机型确认.md</code>。</div>
+</div>
+
+<div class="card">
+  <h2><span class="n">7</span>发布包里有什么</h2>
+  <div class="tree">
+UVK5-ESP32-Remote-发布包/
+├── <span class="hl">项目介绍.html</span>              <span class="cm">← 本文件：图文总览</span>
+├── README.md                     <span class="cm">文字版总览与快速开始</span>
+├── <span class="hl">01_固件/</span>                   <span class="cm">ESP32 侧（4 个版本）</span>
+│   ├── ESP32-ES8388-RADIO-v1.57-DOT90.bin   <span class="cm">★ 推荐 · 实机验证</span>
+│   ├── ...v1.58-MACLOOK.bin        <span class="cm">可选配色，未实机验证</span>
+│   └── ...v1.56 / v1.55.bin        <span class="cm">历史版本</span>
+├── <span class="hl">02_源码工程/</span>              <span class="cm">完整 PlatformIO 工程（对齐 v1.57）</span>
+├── <span class="hl">03_证书与工具/</span>            <span class="cm">HTTPS 自签证书 + esptool 命令</span>
+├── <span class="hl">04_参考资料/</span>
+│   ├── <span class="hl">硬件接线图文指南.html</span>   <span class="cm">★ 图文版接线（SVG 接线图）</span>
+│   ├── 硬件物料清单.md / 接线指南.md / 烧录指南.md
+│   ├── 电台CAT固件与K5Web机型确认.md
+│   ├── 如何给固件加入CAT功能.md
+│   └── CAT代码逐行解析.md          <span class="cm">CAT 全部代码对照 + V3 自建路径</span>
+└── <span class="hl">05_电台CAT固件/</span>           <span class="cm">电台侧（实机在用）</span>
+    ├── LOSEHU132H_DOCK.bin         <span class="cm">★ 电台刷这个</span>
+    ├── build_dock.py / fw-pack.py  <span class="cm">CAT 注入编译脚本（可复现）</span>
+    ├── 电台原厂EEPROM备份_20261012.bin
+    └── 电台CAT固件说明.md
+  </div>
+  <div class="warn"><b>两点发布前提醒：</b>① HTTPS 证书是自签的，浏览器会告警，只保证局域网加密；公网可信访问需自行换 CA 证书。② <code>platformio.ini</code> 里 S3 平台路径是作者本机绝对路径，别人换机器编译需改成自己的 IDF5 平台路径。</div>
+</div>
+
+<footer>
+  UV-K5 远程控制器 · 项目介绍 · 对应固件 v1.57-DOT90<br>
+  事实依据：本发布包源码 / 脚本 + 联网核实的公开仓库（nicsure、losehu、armel、silenty4ng）
+</footer>
+
+</div>
+</body>
+</html>
