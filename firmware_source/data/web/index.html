@@ -130,7 +130,7 @@ body::after {
 .ptt-status { font-size:11px; font-weight:700; padding:4px 10px; border-radius:12px; flex:1; text-align:center; }
 .ptt-status.tx { background:#e03535; color:#fff; }
 .ptt-status.rx { background:#0ea371; color:#fff; }
-/* RX 接收增益滑块 (1~50, 运行时 set_rxgain, 固件默认15) */
+/* RX 接收增益滑块 (1~20, 运行时 set_rxgain, 固件默认8) */
 .gain-control {
   display:flex; align-items:center; gap:8px; margin-top:10px;
   padding:8px 10px; background:rgba(255,255,255,0.5);
@@ -346,11 +346,11 @@ body::after {
 
     <!-- v1.48: 信道/静噪/WebUI静噪/录音 四个模块已移除 (界面精简) -->
 
-    <!-- RX 接收增益滑块 1~50, 固件默认15; 拖动实时下发 set_rxgain, 重启恢复默认 -->
+    <!-- RX 接收增益滑块 1~20 (聚焦个位数精调), 固件默认8; 拖动实时下发 set_rxgain, 重启恢复默认 -->
     <div class="gain-control">
       <span class="gain-label">接收增益</span>
-      <input type="range" class="gain-slider" id="rx-gain" min="1" max="50" step="1" value="15">
-      <span class="gain-value" id="rx-gain-value">15×</span>
+      <input type="range" class="gain-slider" id="rx-gain" min="1" max="20" step="1" value="8">
+      <span class="gain-value" id="rx-gain-value">8×</span>
     </div>
 
     <div style="display:flex;gap:10px;margin-top:16px">
@@ -1176,7 +1176,7 @@ body::after {
     if ($('login-btn')) $('login-btn').onclick = submitLogin;
     if ($('login-input')) $('login-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitLogin(); });
     // v1.48: 静噪按钮 0-9 生成已移除 (模块已删除)
-    // v1.53: RX 增益滑块 1~50, 拖动实时下发 (节流80ms防命令风暴), 显示当前值
+    // RX 增益滑块 1~20 (聚焦个位数精调), 拖动实时下发 (节流80ms防命令风暴), 显示当前值
     (function bindRxGain() {
       var sl = $('rx-gain'), lb = $('rx-gain-value');
       if (!sl || !lb) return;

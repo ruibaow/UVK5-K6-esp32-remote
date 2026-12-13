@@ -1022,6 +1022,10 @@ static bool try_spawn(int cfd, const uint8_t *staged, int slen) {
     if (s_active >= MAX_TLS_CONNS) return false;   // 让位后仍满, 交给 accept 重试
     int fl2 = fcntl(cfd, F_GETFL, 0);
     fcntl(cfd, F_SETFL, fl2 | O_NONBLOCK);
+    // [v1.67 顿挫根治] 关 Nagle: RX 音频每帧被 ws_send_frame 拆成 4B头+321B负载两次 write,
+    // 默认 Nagle 会把这些小 record 攒到对端 ACK(实测 2-4 帧挤一起 + 50-70ms 空档) -> 听感顿挫。
+    // TCP_NODELAY 让每个 record 立即发出, 帧按 20ms 准点到达, 客户端抖动缓冲不再忽满忽空。
+    { int nd = 1; setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, (const void *)&nd, sizeof(nd)); }
     s_stg_n = s_stg_off = 0;                  // 从头读 ClientHello
 
     // 动态栈从内部 RAM 分配 (mbedTLS 上下文也在内部 RAM, PSRAM 放不下)
@@ -1092,6 +1096,8 @@ static bool try_spawn(int cfd, const uint8_t *staged, int slen) {
     }
     int fl2 = fcntl(cfd, F_GETFL, 0);
     fcntl(cfd, F_SETFL, fl2 | O_NONBLOCK);
+    // [v1.67 顿挫根治] 关 Nagle, 同上: 音频小帧不被攒批, 按 20ms 准点到达。
+    { int nd = 1; setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, (const void *)&nd, sizeof(nd)); }
     s_active++;
     Serial.printf("[https] 新连接 (%d/%d, heap=%u, 最大块=%u)\n", s_active, MAX_TLS_CONNS,
                   ESP.getFreeHeap(),

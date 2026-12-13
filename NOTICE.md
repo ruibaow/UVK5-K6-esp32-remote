@@ -45,8 +45,9 @@
 |---|---|---|---|---|
 | LOSEHU132H_DOCK.bin | 经典 UV-K5/K6（DP32G030） | losehu/uv-k5-firmware-custom 0.13.2 | **GPL-3.0**（以原仓库为准） | https://github.com/losehu/uv-k5-firmware-custom |
 | Dondji v5.3.1 CAT 注入版 | K1 / K5 V3（PY32F071） | EthanYan6/Dondji | **Apache-2.0**（仓库 LICENSE） | https://github.com/EthanYan6/Dondji ；文档站 https://ethanyan6.github.io/Dondji/ |
+| TonTo v1.0.2 CAT 注入版 | **UV-K10 Pro**（PY32F071） | iittu/TonTo-uvk10pro（基于 F4HWN Fusion v7.0.0） | **Apache-2.0**（仓库 LICENSE） | https://github.com/iittu/TonTo-uvk10pro |
 
-> `build_dock.py` / `fw-pack.py` / Dondji 的 `一键编译/` 脚本为对上游源码的编译 / 打包辅助脚本，请一并按上游许可证使用。
+> `build_dock.py` / `fw-pack.py` / Dondji 与 TonTo 的 `一键编译/` 脚本为对上游源码的编译 / 打包辅助脚本，请一并按上游许可证使用。
 > 若再分发这些二进制固件，请确保满足其上游许可证（尤其 GPL 的源码提供义务）。
 
 ## 5. 本项目参考 / 致谢的社区项目
@@ -61,6 +62,7 @@
 | losehu/uv-k5-firmware-custom | DOCK 固件、中文字库、CAT 命令行为参考 | https://github.com/losehu/uv-k5-firmware-custom | GPL-3.0 |
 | EthanYan6/Dondji | K1 / V3 中文固件与 CAT 注入参考 | https://github.com/EthanYan6/Dondji | 以原仓库为准 |
 | F4HWN 固件系列 | V3/Fusion 机型 DOCK 兼容性参考 | https://github.com/armel/uv-k5-firmware-custom-f4 | GPL-3.0 |
+| iittu/TonTo-uvk10pro | UV-K10 Pro 中文固件底座（基于 F4HWN Fusion v7），CAT 注入参考 | https://github.com/iittu/TonTo-uvk10pro | Apache-2.0 |
 | K5Web（silenty4ng/k5web） | 电台刷机 / 备份流程参考（https://k5.vicicode.com/） | https://github.com/silenty4ng/k5web | 以原仓库为准 |
 | DualTachyon | UV-K5 固件逆向 / 社区基础 | https://github.com/DualTachyon | 以原仓库为准 |
 | esptool | 固件烧录与校验工具 | https://github.com/espressif/esptool | GPL-3.0 |

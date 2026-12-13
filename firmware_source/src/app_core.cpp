@@ -13,7 +13,11 @@ radio_state_t radio_state;
 // 【RX 链路】原始音频直通 (已移除 SpeexDSP)
 // 实测: Speex NS 把语音压到 63% 且偶发 11.8 倍瞬态尖峰 = "忽大忽小 + 刺耳沙沙"。
 // 对讲机语音已被电台压限、电平稳定, 采集层做了隔直+DC检测+低通, 无需第二套降噪。
-// 增益 + 分段软压缩: 运行时用 set_rxgain 调, 范围 1~200, 编译默认 15。
+// 增益 + 分段软压缩: 运行时用 set_rxgain 调, 范围 1~200, 编译默认 8。
+// [v1.67] 接线修好后底噪已很低, 软件AGC的"抬弱信号/压噪声"作用不再需要, 反而引入
+//   pumping/忽大忽小/底噪放大 (实测同信号 AGC开 信噪比8.1dB, 关AGC+g8 为12.1dB)。
+//   故默认关AGC (见 _agc_enabled), 用固定线性增益 8x; 极弱信号可运行时 set_rxgain 调大,
+//   需要时仍可 set_agc on:1 开回, 完全可回退。
 // 【v1.48 换掉 tanh】tanh 从 x≈PEAK 起就急剧饱和, 强信号(x>2PEAK)几乎恒等于 PEAK
 //   -> 波形被压成平顶方波 -> 谐波失真 = 用户听到的"电子音/金属音"。
 // 新方案(双曲线软膝盖, 分段):
@@ -24,7 +28,7 @@ radio_state_t radio_state;
 //   实测: 原始200→100%线性; 5432→25714(平滑压顶, 非方波); 全范围输出<PEAK 不溢出。
 // 依据开源通行做法(WebRTC 阈值限幅/嵌云网阈值式软限幅/ sndkit Padé 有理式 tanh):
 // 门限以下严格线性、只对超出部分渐进压缩; 此处用双曲线有理式实现, 无超越函数开销。
-static float _rx_post_gain = 15.0f;
+static float _rx_post_gain = 8.0f;   // v1.67: 15→8, 接线修好后噪声低, 固定增益8x足够且不过响
 #define RX_SOFT_PEAK  30000.0f   // 压缩渐近峰值 (v1.64: 随线性区上调, 仍留 int16 余量)
 #define RX_LINEAR_L   16000.0f   // v1.64 从8000上调: target=10000 留足线性余量, 正常语音不进压缩区(还原度)
 #define RX_SOFT_D     (RX_SOFT_PEAK - RX_LINEAR_L)   // = 20000, 压缩曲线平滑因子
@@ -34,7 +38,7 @@ static float _rx_post_gain = 15.0f;
 // 防削顶, 变弱慢升(release)防 pumping; 静音(imax<gate)冻结增益防抬噪。
 // 状态 _agc_gain 跨帧连续、绝不按帧清零(清零会产生 thump 巨响)。
 // 输出末端仍过 RX_SOFT 分段软压缩当 limiter, 恒不削顶。
-static bool  _agc_enabled  = true;      // set_agc on:0 旁路, 回退到固定 _rx_post_gain 做 AB 对比
+static bool  _agc_enabled  = false;     // v1.67: 默认关闭 (接线修好后AGC无用且降信噪比); set_agc on:1 可开回
 static float _agc_target   = 10000.0f;  // 目标输出峰值(v1.64: < RX_LINEAR_L 16000, 正常语音在线性区不压缩)
                                         // 由网页增益滑块映射: target = 档位×667 (滑块15 -> 10005, v1.64)
 static float _agc_gain     = 15.0f;     // 当前平滑增益, 跨帧连续

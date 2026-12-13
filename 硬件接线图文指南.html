@@ -147,59 +147,79 @@
 <div class="card">
   <h2><span class="n">2</span>K 头引脚一图看懂（免拆机接法）</h2>
   <p class="lead">UV-K5 的 K 头是两个插头：<b>2.5mm（小）</b>和 <b>3.5mm（大）</b>。最关键的一句话：<b>GND 只在 2.5mm 的底套上，3.5mm 上没有 GND。</b></p>
-  <svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,PingFang SC,Microsoft YaHei,sans-serif">
-    <!-- 2.5mm -->
-    <text x="225" y="30" text-anchor="middle" font-size="17" font-weight="700" fill="#163658">2.5mm（小插头）</text>
-    <!-- 插头示意 -->
-    <path d="M150 52 L300 52 L300 232 L150 232 Z" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2" rx="10"/>
-    <rect x="162" y="66" width="126" height="44" rx="8" fill="#e0f2fe" stroke="#2563eb" stroke-width="2"/>
-    <rect x="162" y="122" width="126" height="44" rx="8" fill="#dcfce7" stroke="#059669" stroke-width="2"/>
-    <rect x="162" y="178" width="126" height="44" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="2"/>
-    <text x="225" y="94" text-anchor="middle" font-size="14" font-weight="700" fill="#1d4ed8">尖端 Tip</text>
-    <text x="225" y="150" text-anchor="middle" font-size="14" font-weight="700" fill="#047857">中环 Ring</text>
-    <text x="225" y="206" text-anchor="middle" font-size="14" font-weight="700" fill="#334155">底套 Sleeve</text>
+  <div class="note"><b>名词对照（别被芯片脚名绕晕）：</b>图里的 <b>LIN2/RIN2</b> 就是 ES8388 模块上那个 <b>3.5mm 音频输入座（LINE IN）</b>——把音频线插进去的那个孔；<b>LOUT2/ROUT2</b> 是模块音频输出（接电台 MIC / 板载喇叭）。"接到 ES8388 LIN2/RIN2"就是"接到板载 3.5mm LINE IN 座"，不用焊芯片脚。</div>
+  <svg viewBox="0 0 920 630" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,PingFang SC,Microsoft YaHei,sans-serif">
+  <!-- 组1：2.5mm -->
+  <rect x="40" y="10" width="164" height="30" rx="15" fill="#163658"/>
+  <text x="122" y="31" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">2.5mm（小插头）</text>
+  <text x="218" y="31" font-size="12" fill="#64748b">尖端出音频 · 中环出串口 · 底套是唯一的地</text>
 
-    <line x1="288" y1="88" x2="360" y2="88" stroke="#2563eb" stroke-width="2"/>
-    <text x="366" y="84" font-size="13" font-weight="700" fill="#1d4ed8">AF 音频输出（电台 → S3）</text>
-    <text x="366" y="103" font-size="12" fill="#475569">经 1µF 隔直电容 → ES8388 LIN2/RIN2</text>
+  <rect x="40" y="48" width="840" height="60" rx="10" fill="#fbfdff" stroke="#dbe4ee"/>
+  <rect x="52" y="58" width="158" height="40" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+  <text x="131" y="84" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1d4ed8">2.5mm · 尖端 Tip</text>
+  <text x="226" y="76" font-size="14" font-weight="600" fill="#1e293b">AF 音频输出（电台 → S3）</text>
+  <text x="226" y="96" font-size="12" fill="#64748b">听电台的声音从这根出来</text>
+  <text x="478" y="86" text-anchor="middle" font-size="20" fill="#94a3b8">→</text>
+  <text x="500" y="76" font-size="13.5" font-weight="700" fill="#1d4ed8">串 1µF → ES8388 LIN2/RIN2</text>
+  <text x="500" y="96" font-size="12" fill="#475569">即板载 3.5mm 音频输入座（LINE IN），不用焊芯片脚</text>
 
-    <line x1="288" y1="144" x2="360" y2="144" stroke="#059669" stroke-width="2"/>
-    <text x="366" y="140" font-size="13" font-weight="700" fill="#047857">电台串口 TXD</text>
-    <text x="366" y="159" font-size="12" fill="#475569">→ S3 GPIO4（RX）</text>
+  <rect x="40" y="114" width="840" height="60" rx="10" fill="#fbfdff" stroke="#dbe4ee"/>
+  <rect x="52" y="124" width="158" height="40" rx="8" fill="#ecfdf5" stroke="#059669"/>
+  <text x="131" y="150" text-anchor="middle" font-size="13.5" font-weight="700" fill="#047857">2.5mm · 中环 Ring</text>
+  <text x="226" y="142" font-size="14" font-weight="600" fill="#1e293b">电台串口 TXD</text>
+  <text x="226" y="162" font-size="12" fill="#64748b">ESP32 从这里读电台状态</text>
+  <text x="478" y="152" text-anchor="middle" font-size="20" fill="#94a3b8">→</text>
+  <text x="500" y="142" font-size="13.5" font-weight="700" fill="#047857">S3 GPIO4（RX）</text>
+  <text x="500" y="162" font-size="12" fill="#475569">交叉接：电台 TXD → ESP32 RX</text>
 
-    <line x1="288" y1="200" x2="360" y2="200" stroke="#475569" stroke-width="2"/>
-    <text x="366" y="196" font-size="13" font-weight="700" fill="#334155">GND（公共地）</text>
-    <text x="366" y="215" font-size="12" fill="#475569">→ S3 GND + ES8388 GND，必须共地</text>
+  <rect x="40" y="180" width="840" height="60" rx="10" fill="#fbfdff" stroke="#dbe4ee"/>
+  <rect x="52" y="190" width="158" height="40" rx="8" fill="#f1f5f9" stroke="#475569"/>
+  <text x="131" y="216" text-anchor="middle" font-size="13.5" font-weight="700" fill="#334155">2.5mm · 底套 Sleeve</text>
+  <text x="226" y="208" font-size="14" font-weight="600" fill="#1e293b">GND（公共地）</text>
+  <text x="226" y="228" font-size="12" fill="#64748b">全机唯一的地，就这一根</text>
+  <text x="478" y="218" text-anchor="middle" font-size="20" fill="#94a3b8">→</text>
+  <text x="500" y="208" font-size="13.5" font-weight="700" fill="#334155">S3 GND + ES8388 GND</text>
+  <text x="500" y="228" font-size="12" fill="#475569">串口和音频都靠它做电平参考</text>
 
-    <!-- 3.5mm -->
-    <text x="680" y="30" text-anchor="middle" font-size="17" font-weight="700" fill="#163658">3.5mm（大插头）</text>
-    <path d="M605 52 L755 52 L755 232 L605 232 Z" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2" rx="10"/>
-    <rect x="617" y="66" width="126" height="44" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
-    <rect x="617" y="122" width="126" height="44" rx="8" fill="#ffedd5" stroke="#ea580c" stroke-width="2"/>
-    <rect x="617" y="178" width="126" height="44" rx="8" fill="#dcfce7" stroke="#059669" stroke-width="2"/>
-    <text x="680" y="94" text-anchor="middle" font-size="14" font-weight="700" fill="#b91c1c">尖端 Tip</text>
-    <text x="680" y="150" text-anchor="middle" font-size="14" font-weight="700" fill="#c2410c">中环 Ring</text>
-    <text x="680" y="206" text-anchor="middle" font-size="14" font-weight="700" fill="#047857">底套 Sleeve</text>
+  <!-- 组2：3.5mm -->
+  <rect x="40" y="266" width="164" height="30" rx="15" fill="#163658"/>
+  <text x="122" y="287" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">3.5mm（大插头）</text>
+  <text x="218" y="287" font-size="12" fill="#64748b">尖端的 +V 是电源，千万别碰</text>
 
-    <text x="136" y="90" text-anchor="end" font-size="13" font-weight="700" fill="#dc2626">MIC 偏置 +V</text>
-    <text x="136" y="108" text-anchor="end" font-size="12" fill="#b91c1c">悬空，千万别接！</text>
-    <line x1="142" y1="88" x2="617" y2="88" stroke="#dc2626" stroke-width="2" stroke-dasharray="6 4"/>
+  <rect x="40" y="304" width="840" height="60" rx="10" fill="#fffafa" stroke="#fecaca"/>
+  <rect x="52" y="314" width="158" height="40" rx="8" fill="#fee2e2" stroke="#dc2626"/>
+  <text x="131" y="340" text-anchor="middle" font-size="13.5" font-weight="700" fill="#b91c1c">3.5mm · 尖端 Tip</text>
+  <text x="226" y="332" font-size="14" font-weight="600" fill="#1e293b">MIC 偏置 +V</text>
+  <text x="226" y="352" font-size="12" fill="#64748b">电台给的偏置电压（约 7.4V）</text>
+  <text x="478" y="342" text-anchor="middle" font-size="20" fill="#94a3b8">→</text>
+  <text x="500" y="332" font-size="14" font-weight="700" fill="#dc2626">悬空，千万别接！</text>
+  <text x="500" y="352" font-size="12" fill="#7f1d1d">接了会烧 GPIO（只耐 3.3V）</text>
 
-    <text x="136" y="146" text-anchor="end" font-size="13" font-weight="700" fill="#ea580c">MIC 输入（S3 → 电台）</text>
-    <text x="136" y="164" text-anchor="end" font-size="12" fill="#475569">ES8388 输出 → 1µF 隔直</text>
-    <line x1="142" y1="144" x2="617" y2="144" stroke="#ea580c" stroke-width="2"/>
+  <rect x="40" y="370" width="840" height="60" rx="10" fill="#fffaf5" stroke="#fed7aa"/>
+  <rect x="52" y="380" width="158" height="40" rx="8" fill="#ffedd5" stroke="#ea580c"/>
+  <text x="131" y="406" text-anchor="middle" font-size="13.5" font-weight="700" fill="#c2410c">3.5mm · 中环 Ring</text>
+  <text x="226" y="398" font-size="14" font-weight="600" fill="#1e293b">MIC 输入（S3 → 电台）</text>
+  <text x="226" y="418" font-size="12" fill="#64748b">你对着手机说话，从这里进电台</text>
+  <text x="478" y="408" text-anchor="middle" font-size="20" fill="#94a3b8">→</text>
+  <text x="500" y="398" font-size="13.5" font-weight="700" fill="#c2410c">ES8388 LOUT2/ROUT2 串 1µF</text>
+  <text x="500" y="418" font-size="12" fill="#475569">即板载 3.5mm 音频输出座（LINE OUT）</text>
 
-    <text x="760" y="196" text-anchor="start" font-size="13" font-weight="700" fill="#047857">电台 RXD + PTT（同一节点）</text>
-    <text x="760" y="214" text-anchor="start" font-size="12" fill="#475569">S3 GPIO5 经 1kΩ；GPIO15 经 1kΩ 同节点</text>
-    <line x1="743" y1="200" x2="758" y2="200" stroke="#059669" stroke-width="2"/>
+  <rect x="40" y="436" width="840" height="60" rx="10" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <rect x="52" y="446" width="158" height="40" rx="8" fill="#dcfce7" stroke="#059669"/>
+  <text x="131" y="472" text-anchor="middle" font-size="13.5" font-weight="700" fill="#047857">3.5mm · 底套 Sleeve</text>
+  <text x="226" y="464" font-size="14" font-weight="600" fill="#1e293b">电台 RXD，兼作 PTT</text>
+  <text x="226" y="484" font-size="12" fill="#64748b">一个触点干两件事</text>
+  <text x="478" y="474" text-anchor="middle" font-size="20" fill="#94a3b8">→</text>
+  <text x="500" y="464" font-size="13" font-weight="700" fill="#047857">S3 GPIO5（1kΩ）；GPIO15（1kΩ）同节点</text>
+  <text x="500" y="484" font-size="12" fill="#475569">PTT 低电平发射、高阻释放</text>
 
-    <!-- 底部红线 -->
-    <rect x="60" y="268" width="780" height="96" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
-    <text x="84" y="296" font-size="15" font-weight="700" fill="#b91c1c">⚠ 三条接线红线</text>
-    <text x="84" y="320" font-size="13" fill="#7f1d1d">① 3.5mm 尖端 +V 与电台 BAT+（约 7.4V）绝不接 ESP32 / CODEC —— GPIO 只耐 3.3V。</text>
-    <text x="84" y="342" font-size="13" fill="#7f1d1d">② PTT 那根线不能直接接 GND（等于一直发射）；必须由 GPIO15 经 1kΩ 控制。</text>
-    <text x="84" y="360" font-size="13" fill="#7f1d1d">③ 所有焊接 / 插拔都在电台与 ESP32 断电状态下进行。</text>
-  </svg>
+  <!-- 红线 -->
+  <rect x="40" y="520" width="840" height="96" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="62" y="548" font-size="15" font-weight="700" fill="#b91c1c">⚠ 三条接线红线</text>
+  <text x="62" y="574" font-size="13" fill="#7f1d1d">① 3.5mm 尖端 +V 与电台 BAT+（约 7.4V）绝不接 ESP32 / CODEC —— GPIO 只耐 3.3V。</text>
+  <text x="62" y="596" font-size="13" fill="#7f1d1d">② PTT 那根线不能直接接 GND（等于一直发射）；必须由 GPIO15 经 1kΩ 控制。</text>
+  <text x="62" y="616" font-size="13" fill="#7f1d1d">③ 所有焊接 / 插拔都在电台与 ESP32 断电状态下进行。</text>
+</svg>
 </div>
 
 <div class="card">
@@ -256,7 +276,7 @@
       <text x="237" y="76" font-weight="700" fill="#1d4ed8">隔直电容</text><text x="237" y="96" fill="#475569">1µF</text>
 
       <rect x="328" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
-      <text x="389" y="76" font-weight="700" fill="#1d4ed8">ES8388</text><text x="389" y="96" fill="#475569">LIN2/RIN2 输入</text>
+      <text x="389" y="76" font-weight="700" fill="#1d4ed8">ES8388</text><text x="389" y="96" fill="#475569">LIN2/RIN2 输入（LINE IN 座）</text>
 
       <rect x="480" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
       <text x="541" y="76" font-weight="700" fill="#1d4ed8">I2S → S3</text><text x="541" y="96" fill="#475569">16bit PCM 抓帧</text>
@@ -303,7 +323,18 @@
     <rect x="24" y="272" width="852" height="24" rx="6" fill="#f1f5f9"/>
     <text x="450" y="288" text-anchor="middle" font-size="12" fill="#475569">板载 NS4150B 功放接在 LOUT2/ROUT2 上，只服务 TX / 本地喇叭，<tspan font-weight="700" fill="#334155">不在 RX 链路上</tspan>。</text>
   </svg>
-  <div class="note">RX 增益由 WebUI 滑块 1~50 调节，默认 20。</div>
+  <div class="note">RX 增益由 WebUI 滑块 1~20 调节，默认 8。</div>
+
+  <div style="margin-top:14px;padding:12px 14px;background:#f0fdf4;border:1px solid #86efac;border-radius:10px">
+    <div style="font-weight:700;color:#166534;margin-bottom:6px">可选加装：RX 一路的音频隔离变压器（解决接收噪声）</div>
+    <p style="margin:6px 0;color:#334155;font-size:13px">实测现象：K 头插耳机直听很干净，但经 ES8388 采集有明显噪声——噪声沿 AF 信号线进入。在 <b>RX 这一路</b>串一个 1:1 音频隔离变压器（如 ED8）后噪声消除。<b>TX 一路不用加</b>（一直正常，没有这个症状）。隔离变压器只断音频信号的直流/共模通路，1µF 隔直电容照旧保留。</p>
+    <pre style="margin:8px 0;padding:10px 12px;background:#fff;border:1px dashed #86efac;border-radius:8px;font-size:12.5px;line-height:1.7;overflow-x:auto">信号进：  电台 K头 2.5mm 尖端 Tip（AF 输出）─[1µF 隔直]─ 隔离变压器「初级」脚①
+信号出：  隔离变压器「次级」脚④ ───────────────► ES8388 LINE IN（板载 3.5mm 座 LIN2/RIN2）
+公共端：  初级脚② + 次级脚③ 两脚短接 ───────────► 唯一的 GND（K头 2.5mm 底套 Sleeve）
+          └ 这根 GND 同时给串口 TXD/RXD 做电平参考、给音频做回流，全系统只有这一根地</pre>
+    <p style="margin:6px 0;color:#334155;font-size:13px">一句话记法：<b>初级、次级各取一个脚短接连到那根 GND；初级剩下的脚接 2.5mm tip（经 1µF），次级剩下的脚接 LINE IN</b>。</p>
+    <p style="margin:6px 0;color:#b91c1c;font-weight:700">⚠ GND 从头到尾只有一根——就是 K 头 2.5mm 底套 Sleeve 那根，它同时给串口做电平参考、给音频做回流。不要再画出"串口地"和"音频地"两根地，也不要给 GND 串隔直电容。</p>
+  </div>
 </div>
 
 <div class="card">
@@ -311,7 +342,7 @@
   <ol class="steps">
     <li><b>先接串口三根线：</b>GND + GPIO4 + GPIO5。上电看串口日志是否出现 <code>[radio] 固件: 经典 DOCK...</code>，确认电台识别成功。</li>
     <li><b>再接 ES8388：</b>I2C（14/13）+ I2S（12/11/9/10/46）+ 5V/GND + PEN=GPIO3。开机串口应打印 <code>chip id=0x83 0x89</code>，表示 codec 识别成功。</li>
-    <li><b>最后接 PTT 和音频：</b>GPIO15→1kΩ→PTT；AF 经 1µF 隔直进 LIN2/RIN2；LOUT2/ROUT2 经 1µF 隔直进 MIC。</li>
+    <li><b>最后接 PTT 和音频：</b>GPIO15→1kΩ→PTT；AF 经 1µF 隔直进 LIN2/RIN2（<b>RX 若加隔离变压器，按第 4 节接法串在 1µF 之后</b>）；LOUT2/ROUT2 经 1µF 隔直进 MIC（TX 一路不用加隔离器）。</li>
     <li><b>整机验证：</b>进 WebUI 调 RX 增益滑块、按 PTT 实测双向语音，看屏幕镜像是否正常刷新。</li>
   </ol>
 </div>

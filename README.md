@@ -2,12 +2,13 @@
 
 > Designed by **BI4IXO**
 
-用一块 **ESP32-S3** 开发板 + 一块 **ES8388 音频 CODEC**，把 **泉盛 UV-K5 / K6 / K1 全系对讲机**改造成可通过手机 / 浏览器远程操作的网络电台：远程调频、PTT 发射、实时双向语音、电台屏幕镜像。ESP32 独立运行，不需要电脑常开。
+用一块 **ESP32-S3** 开发板 + 一块 **ES8388 音频 CODEC**，把 **泉盛 UV-K5 / K6 / K1 / K10 Pro 对讲机**改造成可通过手机 / 浏览器远程操作的网络电台：远程调频、PTT 发射、实时双向语音、电台屏幕镜像。ESP32 独立运行，不需要电脑常开。
 
 > [!IMPORTANT]
-> **机型与刷机前提（务必先读）**：**UV-K5、UV-K6、UV-K1 都能用**，三者都支持本项目的完整远控功能。
+> **机型与刷机前提（务必先读）**：**UV-K5、UV-K6、UV-K1、UV-K10 Pro 都能用**，都支持本项目的完整远控功能。
 > 但有一个硬性前提——**电台侧必须先刷入带 CAT/DOCK 的固件**，原厂固件没有 CAT，ESP32 无法控制；同时 **ESP32 侧也要烧入本项目固件**。
 > 两台设备、两套固件，缺一不可。详见下方「给电台刷 CAT 固件」与「给 ESP32 烧录」。
+> K5/K6 与 K1 的 CAT 固件已实机/静态验证；**K10 Pro 的 TonTo CAT 注入版仅编译 + 静态验证，未实机验证**。
 
 本项目适合业余无线电（火腿）爱好者做远程电台 / 车内电台 / 山区中继的探索，请遵守当地无线电法规，使用合法呼号与频段。
 
@@ -19,7 +20,7 @@
 - 电台屏幕实时镜像到网页
 - 8 kHz 双向语音：浏览器麦克风 → ESP32 → 电台 MIC；电台音频 → ESP32 → 浏览器
 - HTTPS 访问 + 访问口令（默认 `uvk5admin`，首次配置可改）
-- Web Audio 播放，RX 自动增益 / 噪声门 / 软限幅，WebUI 内可调接收增益
+- Web Audio 播放，RX 固定增益 + 软限幅（默认 8×，AGC 默认关闭），WebUI 内可调接收增益 1~20
 - 一键配网（AP 热点 `UVK5-XXXXXX`），WiFi 配置保存在 NVS
 - 掉线重连、两级 PTT 模式（点动 / 自锁）、看门狗保护
 
@@ -40,7 +41,7 @@
 ## 系统结构
 
 ```
-[手机/浏览器] --HTTPS+WSS--> [ESP32-S3 + ES8388] --CAT串口(UART)--> [UV-K5/K6/K1 电台]
+[手机/浏览器] --HTTPS+WSS--> [ESP32-S3 + ES8388] --CAT串口(UART)--> [UV-K5/K6/K1/K10 Pro 电台]
                                     |                                    |
                                   I2S/LINE IN/OUT                  射频发射/接收
                                     |                                    |
@@ -63,8 +64,9 @@
 ├── .gitignore
 ├── assets/                        展示素材（WebUI 截图 / 实物接线照 / 演示视频）
 ├── firmware/                      编译好的 ESP32 固件（bin）
-│   ├── ESP32-ES8388-RADIO-v1.66-SIGNED.bin   ★ 当前推荐，含 Designed by BI4IXO 署名
-│   └── ESP32-ES8388-RADIO-v1.66-NFLOCK.bin     历史版本
+│   ├── ESP32-ES8388-RADIO-v1.67-JITTERGAIN.bin  ★ 当前推荐：根治接收顿挫 + 增益默认 8×/AGC 关闭
+│   ├── ESP32-ES8388-RADIO-v1.66-SIGNED.bin      历史版本（含 Designed by BI4IXO 署名）
+│   └── ESP32-ES8388-RADIO-v1.66-NFLOCK.bin      历史版本
 ├── firmware_source/               ESP32 完整 PlatformIO 工程（可直接编译）
 │   ├── platformio.ini
 │   ├── src/  data/web/  scripts/   （依赖库由 lib_deps 联网自动拉取，不含 lib/ 副本）
@@ -72,6 +74,7 @@
 ├── radio_firmware/                电台侧 CAT 固件 + 注入脚本 + 说明（机型都需刷这里对应的固件）
 │   ├── LOSEHU132H_DOCK.bin        经典 UV-K5 / UV-K6（DP32G030）用 · 已实机验证
 │   ├── Dondji_K1_V3/              UV-K1 / K5 V3 / K6 V3（PY32F071）用 · 已编译+静态验证
+│   ├── UV-K10-Pro_TonTo/          UV-K10 Pro（PY32F071）用 · TonTo CAT 注入版，未实机验证
 │   └── 电台CAT固件说明.md
 ├── docs/                          接线 / 物料 / 烧录 / CAT 解析 / 新手教程等
 └── third_party_licenses/          第三方开源许可证原文
@@ -87,7 +90,7 @@
 
 - ESP32-S3 N16R8 开发板（16 MB Flash + 8 MB PSRAM）
 - ES8388 音频模块（带 NS4150B 功放）
-- 泉盛 **UV-K5 / UV-K6 / UV-K1 任一对讲机**（三者都能用，但都要刷对应 CAT 固件，见下一步）
+- 泉盛 **UV-K5 / UV-K6 / UV-K1 / UV-K10 Pro 任一对讲机**（都能用，但都要刷对应 CAT 固件，见下一步）
 - 2.5 mm 三芯线 + 3.5 mm 三芯线各一根（尾部散线，串口与音频按触点焊接）
 - 少量电阻（PTT 用 1 kΩ）与导线
 
@@ -100,7 +103,7 @@ graph LR
     B[浏览器 / 手机<br/>HTTPS + WSS]
     S["ESP32-S3 N16R8<br/>CAT 主叫 + WebUI"]
     E["ES8388 音频模块<br/>I2C 配置 + I2S 音频"]
-    R["UV-K5 / K6 / K1 电台<br/>刷 CAT/DOCK 固件"]
+    R["UV-K5 / K6 / K1 / K10 Pro 电台<br/>刷 CAT/DOCK 固件"]
 
     B <-->|WiFi| S
     S -->|"I2C: SDA=14 SCL=13"| E
@@ -159,14 +162,15 @@ K 头是两个插头：**2.5mm（小）** 和 **3.5mm（大）**。关键记忆�
 
 ### 2. 给电台刷 CAT 固件（硬性前提，K5/K6/K1 都要做）
 
-**三款机型都能用，但原厂固件都不支持 CAT，ESP32 无法控制，必须先刷入对应固件。** 按机型选择：
+**四款机型都能用，但原厂固件都不支持 CAT，ESP32 无法控制，必须先刷入对应固件。** 按机型选择：
 
 | 你的机型 | 电台要刷的固件 | 适配状态 |
 |---|---|---|
 | **UV-K5 / UV-K6 经典版**（DP32G030） | `radio_firmware/LOSEHU132H_DOCK.bin` | ✅ 作者实机验证，完整可用（含屏幕镜像） |
 | **UV-K1 / K5 V3 / K6 V3**（PY32F071） | `radio_firmware/Dondji_K1_V3/Dondji-v5.3.1-CAT注入.bin` | ✅ 已编译 + 静态验证，支持音频/PTT/屏幕镜像；尚未实机验证 |
+| **UV-K10 Pro**（PY32F071） | `radio_firmware/UV-K10-Pro_TonTo/TonTo-v1.0.2-CAT注入.bin` | ⚠️ 已编译 + 静态验证，支持音频/PTT/屏幕镜像；**未实机验证** |
 
-> 注：K1 走的是 Dondji v5.3.1 中文固件基础上注入经典 DOCK 命令（因为 K1 没有 losehu 移植）。注入细节、刷机方法见 `radio_firmware/Dondji_K1_V3/说明.md`；经典机型见 `radio_firmware/电台CAT固件说明.md`。
+> 注：K1 走的是 Dondji v5.3.1 中文固件基础上注入经典 DOCK 命令（因为 K1 没有 losehu 移植）；K10 Pro 走 TonTo v1.0.2（基于 F4HWN Fusion v7）注入同样的命令。注入细节、刷机方法分别见 `radio_firmware/Dondji_K1_V3/说明.md`、`radio_firmware/UV-K10-Pro_TonTo/说明.md`；经典机型见 `radio_firmware/电台CAT固件说明.md`。
 
 刷机前**务必先备份自己的 EEPROM**（内含每台机器独有的校准数据），方法见 `radio_firmware/电台CAT固件说明.md`。这些固件的来源与许可证见 `NOTICE.md`，请尊重原作者。
 
@@ -180,8 +184,10 @@ esptool.py --port COM9 --baud 921600 write_flash 0x0 firmware/firmware.factory.b
 
 # 已刷过升级：只写 app @0x10000，保留 WiFi/NVS
 esptool.py --port COM9 --baud 921600 write_flash 0x10000 \
-  firmware/ESP32-ES8388-RADIO-v1.66-SIGNED.bin
+  firmware/ESP32-ES8388-RADIO-v1.67-JITTERGAIN.bin
 ```
+
+> **v1.67 改动**（相对 v1.66）：给 WSS socket 开启 `TCP_NODELAY`，根治 RX 音频帧"成簇到达"造成的听感顿挫；RX 默认固定增益从 15× 降为 8×、AGC 默认关闭（接线改用隔直后底噪已很低，AGC 反而降信噪比）。WebUI / App 增益滑块上限从 50 收窄到 20，个位数可精调。需要时仍可通过运行时命令 `set_agc on:1` 开回 AGC、用 `set_rxgain` 调大增益，完全可回退。
 
 `firmware.factory.bin` 未随仓库提供时，可用源码自行编译生成（见下）。Windows 用户也可以用发布包里的图形化工具箱。
 
@@ -219,7 +225,7 @@ pio run -e esp32s3_n16r8
 
 ## 已知限制
 
-- 屏幕镜像需要电台固件按经典 DOCK 增量格式回传显存（`[Diff]+[byte][col][line]`）：本仓库的 LOSEHU132H_DOCK.bin（经典 K5/K6）与 Dondji CAT 注入版（K1/V3）都满足；直接用现成的 V3 / Fusion 原版固件则不支持。
+- 屏幕镜像需要电台固件按经典 DOCK 增量格式回传显存（`[Diff]+[byte][col][line]`）：本仓库的 LOSEHU132H_DOCK.bin（经典 K5/K6）、Dondji CAT 注入版（K1/V3）、TonTo CAT 注入版（K10 Pro）都满足；直接用现成的 V3 / Fusion 原版固件则不支持。
 - 发射期间固件暂停抓屏（把串口让给 PTT 保护），因此镜像不会显示发射横条，松手后恢复——设计取舍，非故障。
 - 全程 8 kHz 语音，匹配对讲机 300–3400 Hz 话音带宽。
 - 局域网 WSS 单连接（新连接接管旧连接）。
@@ -228,7 +234,7 @@ pio run -e esp32s3_n16r8
 
 ## 致谢与开源协议
 
-本项目站在众多开源项目肩上，详见 **`NOTICE.md`**：ESPAsyncWebServer / AsyncTCP（LGPL-3.0）、ArduinoJson（MIT）、Speex / kissFFT（BSD）、esptool，以及 losehu、QuanshengDock、egzumer、Dondji、K5Web、小智 AI 等社区项目。感谢各位原作者。
+本项目站在众多开源项目肩上，详见 **`NOTICE.md`**：ESPAsyncWebServer / AsyncTCP（LGPL-3.0）、ArduinoJson（MIT）、Speex / kissFFT（BSD）、esptool，以及 losehu、QuanshengDock、egzumer、Dondji、F4HWN / TonTo、K5Web、小智 AI 等社区项目。感谢各位原作者。
 
 本项目自身代码采用 **MIT 许可证**（见 `LICENSE`）；第三方组件按各自许可证执行，随附原文于 `third_party_licenses/`。
 

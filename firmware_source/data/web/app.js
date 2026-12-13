@@ -742,7 +742,7 @@
     if ($('login-btn')) $('login-btn').onclick = submitLogin;
     if ($('login-input')) $('login-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitLogin(); });
     // v1.48: 静噪按钮 0-9 生成已移除 (模块已删除)
-    // v1.53: RX 增益滑块 1~50, 拖动实时下发 (节流80ms防命令风暴), 显示当前值
+    // RX 增益滑块 1~20 (聚焦个位数精调), 拖动实时下发 (节流80ms防命令风暴), 显示当前值
     (function bindRxGain() {
       var sl = $('rx-gain'), lb = $('rx-gain-value');
       if (!sl || !lb) return;
