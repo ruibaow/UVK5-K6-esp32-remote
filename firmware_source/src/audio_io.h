@@ -28,6 +28,11 @@ public:
     // 注册 RX 回调 (在音频任务上下文中调用, 应尽快返回)
     void set_rx_callback(rx_cb_t cb);
 
+#ifdef UVK5_WEBRTC
+    // [WebRTC] 第二 RX 订阅者, 与 _rx_cb 收到同一帧 PCM (WSS 与 WebRTC 并存)
+    void set_rx_callback2(rx_cb_t cb);
+#endif
+
     // 从 WebSocket 喂入 TX 音频 (v1.50: 16bit PCM 字节, int16 小端), 放入发送队列
     bool feed_tx_pcm(const uint8_t *pcm, size_t n);
 
@@ -66,6 +71,9 @@ public:
 
 private:
     rx_cb_t _rx_cb;
+#ifdef UVK5_WEBRTC
+    rx_cb_t _rx_cb2;   // [WebRTC] 第二订阅者
+#endif
     bool _inited;
 
     QueueHandle_t _tx_q;      // μ-law 帧队列

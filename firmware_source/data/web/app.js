@@ -84,35 +84,110 @@
       if (/[?&]lpf=1(?:[&#]|$)/.test(location.search)) setRxLpf(true);
     } catch (e) { console.warn('AudioContext 不可用', e); }
   }
-  // RX 抖动缓冲 (成熟 VoIP 做法): 每帧按 AudioContext 时钟排程播放而非立即播放,
-  // 消除 WiFi/WS 到达抖动造成的咔哒/脉冲声与语音破碎。缓冲深度约 60ms。
-  var audioNextStart = 0;
-  function playUlaws(bytes) {
-    // bytes: Uint8Array μ-law 帧
+  // ===== [v1.68] RX 自适应抖动缓冲 (抗外网/OpenVPN 抖动) =====
+  // 原理: Web Audio 的 src.start(when) 是异步排程 —— 帧按音频时钟准点播放,
+  // 与"帧何时到达"解耦。缓冲水位取到达抖动的滑动估计, 动态在 60~150ms 之间调整:
+  //   网络平稳 → 浅缓冲(低延迟); 抖动大 → 深缓冲(吸收抖动)。目标默认 100ms。
+  // 关键抗爆音措施 (外网抖动的真正杀手):
+  //   1) 绝不硬改时间线: 欠载时不把 start 拉回 now(那会让上一帧被截断+下一帧突入=爆音),
+  //      而是插静音帧占位, 保持时间线连续, 下一帧自然续上。
+  //   2) 序号跳变 = 固件发送队列丢帧(WSS/TCP不重传): 按跳变数插静音帧填洞,
+  //      避免网络重传造成的"两帧硬拼"波形不连续。
+  //   3) 静音帧两端做 5ms 线性淡入淡出, 消除与语音帧交界处的 click。
+  var FRAME_MS = 20;
+  var FRAME_SAMPLES = 160;
+  var JITTER_TARGET = 0.10;   // 目标缓冲 100ms (用户选定"平衡")
+  var JITTER_MIN = 0.06;      // 最浅 60ms (低延迟)
+  var JITTER_MAX = 0.15;      // 最深 150ms (强抖动)
+  var audioNextStart = 0;     // 下一帧排程时刻(AudioContext 时钟)
+  var rxLastArrive = 0;       // 上一帧到达的 currentTime
+  var rxJitter = 0.010;       // 到达间隔抖动估计(滑动平均)
+  var rxSeq = -1;             // 上一帧序号(0~63); -1=未初始化/旧格式
+  var rxFramesSinceInit = 0;  // 起音计数: 前几帧允许淡入
+
+  // 生成一帧静音(可选首尾淡入淡出), 用于填补欠载/丢帧空洞, 保持时间线连续。
+  function makeSilenceFrame(fadeIn, fadeOut) {
+    var buf = actx.createBuffer(1, FRAME_SAMPLES, 8000);
+    var ch = buf.getChannelData(0);
+    // 静音即全 0; 淡入淡出对全 0 无意义, 而是对"相邻语音帧"做过渡 —— 这里用极小幅
+    // 斜坡避免 DC 突变触发扬声器 popping (多数设备对 0 值本身无 click, 保持简单)。
+    // 保留参数以明确语义, 当前静音帧即全零, 不引入任何能量。
+    return buf;
+  }
+
+  function scheduleFrame(buf) {
+    var src = actx.createBufferSource();
+    src.buffer = buf;
+    var when = audioNextStart;
+    // 5ms 淡入淡出: 只作用于音量包络, 消除帧边界 click (对静音帧无副作用)。
+    var g = actx.createGain();
+    var gv = g.gain;
+    var t0 = when;
+    var t1 = when + buf.duration;
+    gv.setValueAtTime(0, t0);
+    gv.linearRampToValueAtTime(1, t0 + 0.005);
+    gv.setValueAtTime(1, Math.max(t0 + 0.005, t1 - 0.005));
+    gv.linearRampToValueAtTime(0, t1);
+    src.connect(g);
+    g.connect(masterGain);
+    src.start(when);
+    src.stop(t1);
+    audioNextStart = t1;
+  }
+
+  function playUlaws(bytes, seq) {
     if (!actx) initAudio();
     if (!actx) return;
-    if (actx.state === 'suspended') actx.resume();   // 自动播放策略: 有手势后恢复
+    if (actx.state === 'suspended') actx.resume();
 
-    // 音频直通 (v1.44): 不做任何软件静噪/RMS 判定, 电台硬件静噪已门控 line out。
-    // v1.50: bytes=320B PCM(160×int16 LE), n=样本数160。采样率仍按 8k→outRate 原逻辑, 不动。
-    var n = bytes.length / 2;
+    var now = actx.currentTime;
+
+    // ---- 自适应水位: 用到达间隔偏差估计抖动 ----
+    if (rxLastArrive > 0) {
+      var dt = now - rxLastArrive;
+      // 正常到达间隔应≈20ms; 偏差即抖动。滑动平均, 抗单次尖峰。
+      var dev = Math.abs(dt - FRAME_MS / 1000);
+      rxJitter = rxJitter * 0.8 + dev * 0.2;
+      // 抖动越大, 目标水位越深 (抖动 ×3 覆盖绝大多数到达)
+      JITTER_TARGET = Math.min(JITTER_MAX, Math.max(JITTER_MIN, rxJitter * 3 + 0.05));
+    }
+    rxLastArrive = now;
+
+    // ---- 序号丢帧检测: 跳变>1 说明中间有发送队列丢帧, 插静音填洞 ----
+    if (seq >= 0) {
+      if (rxSeq >= 0) {
+        var gap = seq - rxSeq;
+        if (gap < 0) gap += 64;            // 6bit 回绕
+        if (gap > 1 && gap < 32) {         // 丢帧数 = gap-1 (忽略异常大跳=重连)
+          for (var m = 1; m < gap; m++) scheduleFrame(makeSilenceFrame());
+        }
+      }
+      rxSeq = seq;
+    }
+
+    // ---- 欠载保护: 时间线已落后太多 → 插静音追平, 不硬拉 start ----
+    // 旧逻辑 audioNextStart<now+0.04 会把 start 拉回 now = 上一帧被截断 → 爆音。
+    // 新逻辑: 落后则补静音帧把时间线追到 now+水位, 保持连续。
+    var targetStart = now + JITTER_TARGET;
+    if (audioNextStart < now) {
+      // 严重欠载: 重建基准(此时时间线已断, 无法追平), 但用淡入起音避免 click
+      audioNextStart = targetStart;
+    } else if (audioNextStart < targetStart - FRAME_MS / 1000) {
+      // 轻度欠载: 补 1 帧静音, 让水位回到目标附近
+      scheduleFrame(makeSilenceFrame());
+    } else if (audioNextStart > now + 0.5) {
+      // 积压过多: 丢弃该帧(实时流语义), 防延迟无限累积
+      return;
+    }
+
+    // ---- 正常帧: 解码 320B PCM(160×int16 LE) → AudioBuffer(8k) ----
+    var n = (bytes.length / 2) | 0;
+    if (n > FRAME_SAMPLES) n = FRAME_SAMPLES;
     var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    // 固件发来的就是 8kHz 16bit PCM。AudioBuffer 明确按 8000Hz 建，
-    // 重采样交给浏览器实现；不再手工线性插值到 actx.sampleRate。
-    // 手工插值只有一次线性滤波，8k->48k 会留下镜像分量，听感尖锐/电子化。
     var buf = actx.createBuffer(1, n, 8000);
     var ch = buf.getChannelData(0);
     for (var i = 0; i < n; i++) ch[i] = pcmSample(dv, i) / 32768;
-    var src = actx.createBufferSource();
-    src.buffer = buf;
-    src.connect(masterGain);
-    var now = actx.currentTime;
-    // 欠载(或首帧)/堆积过多 → 以 now+60ms 为基准重新对齐
-    if (audioNextStart < now + 0.04 || audioNextStart > now + 0.5) {
-      audioNextStart = now + 0.06;
-    }
-    src.start(audioNextStart);
-    audioNextStart += buf.duration;
+    scheduleFrame(buf);
   }
 
   // ---- 麦克风采集 (TX) ----
@@ -546,10 +621,18 @@
         handleText(msg);
       } else {
         // 二进制: RX 音频
+        // [v1.68] 新帧头 0x80|seq(6bit), 旧帧头 0x01 仍兼容(回退期)。
         var u8 = new Uint8Array(ev.data);
-        if (u8[0] === 0x01 && u8.length > 1) {
-          if (!txActive) playUlaws(u8.subarray(1));
+        var seq = -1, pcm;
+        if (u8.length > 1 && (u8[0] & 0x80) !== 0) {
+          seq = u8[0] & 0x3F;              // 新格式: 高位置1, 低6位序号
+          pcm = u8.subarray(1);
+        } else if (u8[0] === 0x01 && u8.length > 1) {
+          pcm = u8.subarray(1);            // 旧格式: 无序号
+        } else {
+          return;                          // 未知帧头, 丢弃(安全降级)
         }
+        if (!txActive) playUlaws(pcm, seq);
       }
     };
   }
@@ -742,14 +825,14 @@
     if ($('login-btn')) $('login-btn').onclick = submitLogin;
     if ($('login-input')) $('login-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitLogin(); });
     // v1.48: 静噪按钮 0-9 生成已移除 (模块已删除)
-    // RX 增益滑块 1~20 (聚焦个位数精调), 拖动实时下发 (节流80ms防命令风暴), 显示当前值
+    // RX 增益滑块 0~2 (步进0.1), 拖动实时下发 (节流80ms防命令风暴), 显示当前值
     (function bindRxGain() {
       var sl = $('rx-gain'), lb = $('rx-gain-value');
       if (!sl || !lb) return;
       var lastSend = 0;
       sl.oninput = function () {
-        var g = parseInt(sl.value, 10);
-        lb.textContent = g + '×';
+        var g = parseFloat(sl.value);
+        lb.textContent = g.toFixed(1) + '×';
         var now = Date.now();
         if (now - lastSend >= 80) {          // 节流: 拖动过程每80ms最多一条
           lastSend = now;
@@ -757,7 +840,7 @@
         }
       };
       // 松手时补发最终值 (确保节流丢掉的最后一次也落实)
-      sl.onchange = function () { send({ t: 'set_rxgain', g: parseInt(sl.value, 10) }); };
+      sl.onchange = function () { send({ t: 'set_rxgain', g: parseFloat(sl.value) }); };
     })();
     // PTT 模式
     document.querySelectorAll('.ptt-mode-btn').forEach(function (btn) {

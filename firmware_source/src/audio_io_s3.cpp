@@ -70,12 +70,13 @@ enum {
 };
 
 // ---- 增益/路由配置 ----
-#define ES_ADC_PGA_ECHO        0x88   // 板载咪头专用(高增益), 不用于 LINE IN
+#define ES_ADC_PGA_ECHO        0x88   // 高增益档(+24dB); LINE IN 现也用同值 0x88, 见下方 ES_ADC_PGA_LINEIN
 #define ES_ADC_PGA_RECORD      0xAA
-// 对齐小智 config.h 的 LINE INPUT 分支: PGA=0x00(0dB), ADCPOWER=0x08(关 MICBIAS).
-// 之前用 0x22(+6dB) 和 0x00(开 MICBIAS) 是我没照抄现成方案, 会把线路底噪额外放大
-// 并让 LINE IN 挂着麦克风偏置 -> 双向底噪偏大。现严格按小智配置, 不再自创参数。
-#define ES_ADC_PGA_LINEIN      0x00
+// v1.110: LINE IN 模拟 PGA 由 0x00(0dB) 改为 0x88(+24dB, L/R 各 +24dB)。
+// 实测 0dB 时 ADC 原始语音峰值仅 17~44(满量程 32768), 数字后级被迫放大 30x,
+// 同时把 ADC 后固定的 +708 脉冲/量化噪声一起放大 -> 嗤嗤拉拉/破音; 提到 +24dB 后
+// 语音先被模拟前端抬足 16 倍, 固定数字干扰相对低 24dB, 用户实测破音明显消失。
+#define ES_ADC_PGA_LINEIN      0x88
 #define ES_ADC_INPUT_ROUTE     0x50   // LIN2+RIN2 (3.5mm LINE IN)
 #define ES_ADCPOWER_VAL        0x08
 #define ES_OUT_VOL_VAL         0x24
@@ -104,7 +105,11 @@ static volatile bool _rx_enabled = true;
 static volatile bool _tx_mode = false;
 
 AudioIO::AudioIO()
-    : _rx_cb(nullptr), _inited(false), _tx_q(nullptr),
+    : _rx_cb(nullptr),
+#ifdef UVK5_WEBRTC
+      _rx_cb2(nullptr),
+#endif
+      _inited(false), _tx_q(nullptr),
       _rx_task(nullptr), _tx_task(nullptr),
       _tone_ms(0), _tone_phase(0.0f),
       _ulaw_tone_ms(0), _ulaw_tone_phase(0.0f),
@@ -217,7 +222,7 @@ static bool es8388_init() {
     // 两条链独立, 无需断电防串扰。
     es_write(ES_ADCPOWER,    0xFF);   // 先关 ADC (初始化瞬间, 随后立即上电)
     if (_rx_enabled) {
-        es_write(ES_ADCCONTROL1, ES_ADC_PGA_LINEIN);  // LINE IN 低增益, 降低线路底噪放大
+        es_write(ES_ADCCONTROL1, ES_ADC_PGA_LINEIN);  // LINE IN PGA +24dB(0x88), 模拟域抬足对讲机弱信号
         es_write(ES_ADCCONTROL2, ES_ADC_INPUT_ROUTE);
         es_write(ES_ADCCONTROL3, 0x02);   // stereo
         es_write(ES_ADCCONTROL4, 0x0C);   // 16bit I2S
@@ -331,6 +336,12 @@ bool AudioIO::init() {
 }
 
 void AudioIO::set_rx_callback(rx_cb_t cb) { _rx_cb = cb; }
+
+// [WebRTC] 第二个 RX 订阅者: app_core 的 WSS 回调占用 _rx_cb, WebRTC 需要
+// 同时拿到同一份麦克风 PCM。用独立槽位追加, 不影响原 WSS 链路 (可回退)。
+#ifdef UVK5_WEBRTC
+void AudioIO::set_rx_callback2(rx_cb_t cb) { _rx_cb2 = cb; }
+#endif
 
 bool AudioIO::feed_tx_pcm(const uint8_t *pcm, size_t n) {
     if (!_inited || !_tx_q) return false;
@@ -469,16 +480,23 @@ void AudioIO::rx_task() {
     // 语音带通 (fs=8kHz)
     float hp1_x1=0,hp1_y1=0,hp2_x1=0,hp2_y1=0;
     float lp1_y1=0, lp2_y1=0;
-    const float kHP = 0.820f;   // 高通 ~229Hz/级 (8k): 两级 -3dB≈356Hz。电台语音带从 300Hz 起,
-                                // 50Hz 工频哼声 -30dB / 100Hz -19dB (实测底噪 30% 能量在 300Hz 以下)。
-    const bool  HP_BYPASS = false; // 【HPFIX 2026-12-11】启用两级 DC blocker: y=kHP*(y1+x-x1),
-                                  // 逐样本一阶高通(业界标准 DC 去除), 状态跨帧连续无台阶。
+    // 【v1.108 折中放宽 2026-12-20】用户实证: FM 广播(宽带)经同一链路饱满, 对讲语音(NFM 窄带)
+    // 却闷+电子音 -> 不是 Opus/链路问题, 是语音基频(80-150Hz)与清晰度辅音(3-4kHz)被两级滤波器二次砍掉。
+    // 保留两级 DC blocker 和带外噪声抑制, 只把截止放宽, 不旁路、不全通。
+    const float kHP = 0.95f;    // 高通单级 fc≈(1-k)*fs/(2π)=64Hz, 两级 -3dB≈100Hz。
+                                // 原 0.820=单级229Hz/两级356Hz, 把男声基频砍掉导致声音薄/不圆润。
+                                // 0.95 仍去直流+50Hz工频(实测底噪30%能量在300Hz以下, 保留部分抑制),
+                                // 但不再吃掉语音基频。逐样本一阶 DC blocker, 状态跨帧连续无台阶。
+    const bool  HP_BYPASS = false; // 【HPFIX 2026-12-11】false=启用两级 DC blocker: y=kHP*(y1+x-x1),
                                   // 取代逐帧减均值(帧边界 6~21 倍跳变 -> 噔噔噔电子音)。
                                   // true=旁路高通只留低通(旧行为), 保留供回退。
-    const float kLP = 0.808f;   // 低通 3kHz (8k): y=(1-k)y1+k·x 的 -3dB 点由
-                                // f=fs/(2π)·arccos(1-k²/(2(1-k))) 决定, k=0.808 -> 2.99kHz(单级),
-                                // 两级 -6dB@3k / -6.8dB@4k。旧值 0.905 在 4kHz 仅 -1.66dB(等于全通),
-                                // 0.0983 实为 131Hz(把语音闷掉)。两条旧注释都是错的, 以此为准。
+    const bool  RX_DIRECT_OUT = false; // 【v1.110】直出对照已完成: 破音主因是 PGA=0dB 信号太小+
+                                      // 固定数字脉冲被 30x 放大; 现 PGA=+24dB, 恢复软件滤波
+                                      // (两级 DC blocker + 两级低通) 压底噪。true 仍可快速回退直出。
+    const float kLP = 0.88f;    // 低通 y=(1-k)y1+k·x: 两级 -3dB≈2.4kHz, 3kHz≈-3.8dB, 4kHz≈-4.2dB。
+                                // 原 0.808=两级 -6dB@3k/-6.8dB@4k, 把对讲语音的清晰度辅音(3-4kHz)闷掉。
+                                // 0.88 拿回辅音提升字清晰度, 同时仍压 4kHz 带外噪声(不取全通 1.0)。
+                                // 旧注释 0.905=4kHz仅-1.66dB(近全通)/0.0983=131Hz(闷掉)均弃用。
     int64_t d_sum=0; uint32_t d_cnt=0,d_clipLo=0,d_clipHi=0,d_last_ms=millis();
     int32_t d_min=32767, d_max=-32768;
     int32_t r_min=32767, r_max=-32768;
@@ -525,6 +543,11 @@ void AudioIO::rx_task() {
             if (a > d_max) d_max = a;
             if (a <= -32000) d_clipLo++;
             if (a >= 32000) d_clipHi++;
+            if (RX_DIRECT_OUT) {
+                // ADC 原始 PCM 直出: 不滤波/不加增益/不限幅, 与 TX 原声直出对齐。
+                pcm[i] = (int16_t)a;
+                continue;
+            }
             float x = (float)a;
             float y;
             if (HP_BYPASS) {
@@ -554,6 +577,9 @@ void AudioIO::rx_task() {
             d_last_ms=d_now;
         }
         if (_rx_cb) _rx_cb(pcm, AUDIO_FRAME_SAMPLES);
+#ifdef UVK5_WEBRTC
+        if (_rx_cb2) _rx_cb2(pcm, AUDIO_FRAME_SAMPLES);
+#endif
     }
     vTaskDelete(nullptr);
 }

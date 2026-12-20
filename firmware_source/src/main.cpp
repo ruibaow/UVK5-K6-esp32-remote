@@ -54,6 +54,11 @@ void setup() {
     // 应用核心 (注册音频回调 + 状态轮询)
     app_init();
 
+#ifdef UVK5_WEBRTC
+    // [WebRTC] 叠加: 复用 audioIO, 启动 esp_peer (宏关闭即完全回退)
+    webrtc_app_init();
+#endif
+
     // 电台串口
     if (radio.begin()) {
         Serial.println("[radio] 串口已打开 (UART2, 38400)");

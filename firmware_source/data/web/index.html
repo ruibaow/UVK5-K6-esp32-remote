@@ -130,7 +130,7 @@ body::after {
 .ptt-status { font-size:11px; font-weight:700; padding:4px 10px; border-radius:12px; flex:1; text-align:center; }
 .ptt-status.tx { background:#e03535; color:#fff; }
 .ptt-status.rx { background:#0ea371; color:#fff; }
-/* RX 接收增益滑块 (1~20, 运行时 set_rxgain, 固件默认8) */
+/* RX 接收增益滑块 0~2 (v1.113: PGA已+24dB, 细调 0.1 步进, 固件默认0.8) */
 .gain-control {
   display:flex; align-items:center; gap:8px; margin-top:10px;
   padding:8px 10px; background:rgba(255,255,255,0.5);
@@ -263,7 +263,7 @@ body::after {
 }
 .ptt-big.pressed { transform:scale(0.965); }
 .side-key {
-  padding:11px 4px; text-align:center; border-radius:11px; cursor:pointer; user-select:none; -webkit-user-select:none;
+  padding:11px 4px; text-align:center; border-radius:11px; cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:none;
   background:linear-gradient(150deg,rgba(255,255,255,0.55),rgba(225,240,255,0.45));
   border:1px solid var(--glass-border); color:var(--text2); transition:transform .08s, background .1s;
   box-shadow:0 2px 8px var(--glass-shadow), inset 0 1px 0 rgba(255,255,255,0.6);
@@ -279,7 +279,7 @@ body::after {
   position:relative; padding:9px 4px 17px; min-height:46px; text-align:center;
   background:linear-gradient(150deg,rgba(255,255,255,0.6),rgba(225,240,255,0.5));
   border:1px solid var(--glass-border); border-radius:12px;
-  cursor:pointer; user-select:none; -webkit-user-select:none; transition:transform .07s, background .1s;
+  cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:none; transition:transform .07s, background .1s;
   box-shadow:0 2px 8px var(--glass-shadow), inset 0 1px 0 rgba(255,255,255,0.6);
 }
 .key .kn { font-size:17px; font-weight:700; color:var(--accent2); display:block; line-height:1.15; }
@@ -346,11 +346,11 @@ body::after {
 
     <!-- v1.48: 信道/静噪/WebUI静噪/录音 四个模块已移除 (界面精简) -->
 
-    <!-- RX 接收增益滑块 1~20 (聚焦个位数精调), 固件默认8; 拖动实时下发 set_rxgain, 重启恢复默认 -->
+    <!-- RX 接收增益滑块 0~2 (v1.113: PGA+24dB, 步进0.1, 固件默认0.8), 拖动实时下发 set_rxgain, 重启恢复默认 -->
     <div class="gain-control">
       <span class="gain-label">接收增益</span>
-      <input type="range" class="gain-slider" id="rx-gain" min="1" max="20" step="1" value="8">
-      <span class="gain-value" id="rx-gain-value">8×</span>
+      <input type="range" class="gain-slider" id="rx-gain" min="0" max="2" step="0.1" value="0.8">
+      <span class="gain-value" id="rx-gain-value">0.8×</span>
     </div>
 
     <div style="display:flex;gap:10px;margin-top:16px">
@@ -367,7 +367,7 @@ body::after {
       <span class="si-item">🔗 <span id="ws-info">连接中...</span></span>
     </div>
 
-    <div class="copyright">UV-K5 ESP32 Remote Controller<br>Designed by BI4IXO</div>
+    <div class="copyright">UV-K5 ESP32 Remote Controller</div>
   </div>
 </div>
 
@@ -380,6 +380,12 @@ body::after {
     <button class="login-btn" id="login-btn">登录</button>
   </div>
 </div>
+
+<!-- WebRTC 音频接收流 (抗外网抖动): 只接收设备侧电台音频, 不推浏览器麦克风(避免绕过 PTT 误发射) -->
+<!-- v1.83: 恢复官方 webrtc_test.html 的 audio.srcObject 路径, 移动端由浏览器原生渲染 WebRTC 音轨。
+     v1.87: 不再用 display:none —— 部分 Chromium 内核会对完全隐藏的媒体元素做节能节流,
+             表现为"几秒才出一点声 / 时好时坏"。改为 1px 透明但参与渲染, 不占布局也不挡交互。 -->
+<audio id="wr-audio" autoplay playsinline style="position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;z-index:-1"></audio>
 
 <script>
 (function () {
@@ -472,35 +478,66 @@ body::after {
       if (/[?&]lpf=1(?:[&#]|$)/.test(location.search)) setRxLpf(true);
     } catch (e) { console.warn('AudioContext 不可用', e); }
   }
-  // RX 抖动缓冲 (成熟 VoIP 做法): 每帧按 AudioContext 时钟排程播放而非立即播放,
-  // 消除 WiFi/WS 到达抖动造成的咔哒/脉冲声与语音破碎。缓冲深度约 120ms。
-  var audioNextStart = 0;
-  function playUlaws(bytes) {
-    // bytes: Uint8Array μ-law 帧
+  // RX 抖动缓冲 (v1.70): 对齐 WebRTC/Opus 参数与 GitHub 标准流式排程
+  //   (rustboyadvance-ng PR #201: startTime = max(currentTime, playbackHead), back-to-back)。
+  // 参数依据 (业界经验值, 非自创公式):
+  //   - ptime 20ms: WebRTC SDP 默认音频分包 (RFC 7874)。
+  //   - 预缓冲 100ms = 5 帧: WebRTC/Opus 对话场景推荐 60~100ms, jitterBufferTarget 100ms。
+  //   - 积压上限 500ms: 防 TCP 隧道抖动累积延迟。
+  // 关键修正: 不做逐帧淡入淡出。连续 PCM 帧首尾样本本就连续, 逐帧 gain ramp 等于施加
+  //   50Hz 幅度调制 -> 颤音/嗡嗡声 (v1.69 的错误)。帧边界 click 只在波形真不连续时才有,
+  //   那种情况靠序号补静音填洞, 不靠每帧 ramp。
+  var FRAME_SAMPLES = 160, FRAME_SEC = 0.02;
+  var PREBUF = 0.10;          // 100ms 预缓冲 (5×20ms)
+  var MAXBUF = 0.50;          // 500ms 积压上限
+  var audioHead = 0;          // playbackHead: 下一帧应播放的 AudioContext 绝对时刻
+  var rxSeq = -1;
+
+  function makeSilenceFrame() {
+    return actx.createBuffer(1, FRAME_SAMPLES, 8000);   // 全零, 填洞保持时间线连续
+  }
+  // 标准 back-to-back 排程: 精确接在上一帧末尾; 落后太多(欠载)才 resync 到 now+一帧。
+  function scheduleFrame(buf) {
+    var now = actx.currentTime;
+    if (audioHead < now) audioHead = now + FRAME_SEC;   // underrun: clamp 到 now, 不在过去排程
+    var src = actx.createBufferSource();
+    src.buffer = buf;
+    src.connect(masterGain);   // 直接连, 无任何逐帧 gain 包络
+    src.start(audioHead);
+    audioHead += buf.duration;
+  }
+  function playUlaws(bytes, seq) {
     if (!actx) initAudio();
     if (!actx) return;
-    if (actx.state === 'suspended') actx.resume();   // 自动播放策略: 有手势后恢复
+    if (actx.state === 'suspended') actx.resume();
 
-    // 音频直通 (v1.44): 不做任何软件静噪/RMS 判定, 电台硬件静噪已门控 line out。
-    // v1.50: bytes=320B PCM(160×int16 LE), n=样本数160。采样率仍按 8k→outRate 原逻辑, 不动。
-    var n = bytes.length / 2;
+    // 首帧: 建立 100ms 预缓冲起点, 之后靠 playbackHead 自然维持
+    if (audioHead === 0) audioHead = actx.currentTime + PREBUF;
+    // 积压过多 (>500ms): 在补静音之前重置 playbackHead, 防延迟累积
+    // (必须放在补静音前, 否则重置会把刚补的静音时间线作废造成重叠)
+    if (audioHead > actx.currentTime + MAXBUF) {
+      audioHead = actx.currentTime + PREBUF;
+    }
+
+    // 序号跳变 = 发送队列丢帧, 补静音填洞 (与 APK 一致)
+    if (seq >= 0) {
+      if (rxSeq >= 0) {
+        var gap = seq - rxSeq;
+        if (gap < 0) gap += 64;
+        if (gap > 1 && gap < 32) {
+          for (var m = 1; m < gap; m++) scheduleFrame(makeSilenceFrame());
+        }
+      }
+      rxSeq = seq;
+    }
+    // 正常帧: 320B PCM(160×int16 LE) -> AudioBuffer(8k)
+    var n = (bytes.length / 2) | 0;
+    if (n > FRAME_SAMPLES) n = FRAME_SAMPLES;
     var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    // 固件发来的就是 8kHz 16bit PCM。AudioBuffer 明确按 8000Hz 建，
-    // 重采样交给浏览器实现；不再手工线性插值到 actx.sampleRate。
-    // 手工插值只有一次线性滤波，8k->48k 会留下镜像分量，听感尖锐/电子化。
     var buf = actx.createBuffer(1, n, 8000);
     var ch = buf.getChannelData(0);
     for (var i = 0; i < n; i++) ch[i] = pcmSample(dv, i) / 32768;
-    var src = actx.createBufferSource();
-    src.buffer = buf;
-    src.connect(masterGain);
-    var now = actx.currentTime;
-    // 欠载(或首帧)/堆积过多 → 以 now+120ms 为基准重新对齐
-    if (audioNextStart < now + 0.09 || audioNextStart > now + 0.5) {
-      audioNextStart = now + 0.12;
-    }
-    src.start(audioNextStart);
-    audioNextStart += buf.duration;
+    scheduleFrame(buf);
   }
 
   // ---- 麦克风采集 (TX) ----
@@ -846,7 +883,9 @@ body::after {
           }
           // 只接受当前 PTT 会话代次的帧: PTT 按下前积压在主线程队列里的旧帧全部丢弃
           if (!d || d.generation !== micGen) return;
-          if (txActive && ws && ws.readyState === 1) ws.send(d.buffer);
+          // WebRTC 连上后 TX 走 addTrack(track.enabled 随 PTT), 不再往 WSS 发帧;
+          // 未连上/降级时维持 v1.70 的 WSS 发送路径。
+          if (txActive && !wrConnected && ws && ws.readyState === 1) ws.send(d.buffer);
         };
         src.connect(micNode);
         micNode.connect(micCtx.destination);  // 驱动 process(); worklet 输出全0, 无回环
@@ -890,6 +929,540 @@ body::after {
     ws.send(JSON.stringify(obj));
   }
   function millisNow() { return Date.now(); }
+
+  // ===== WebRTC 双向音频 (媒体面) =====
+  // 控制面(认证/PTT/按键/改频/抓屏)全部留 WSS, 这里只把 RX/TX 两路音频改走 WebRTC 抗抖动。
+  // 信令也走 WSS: 设备强制单 TLS 连接, 信令若走 HTTPS 短连接会踢掉 WSS(实测按键/屏幕丢失根因)。
+  //   浏览器->设备: send({t:'wr_signal',type:'answer/candidate/hello/bye',...})
+  //   设备->浏览器: WSS 文本 {"t":"wr_sig",...} (offer/candidate), 由 handleText 分发。
+  // 设备 esp_peer 是主控方: 它生成 offer 经 WSS 下发, 浏览器回 answer。
+  // RX(v1.85): ontrack -> <audio>.srcObject, 走乐鑫官方 webrtc_test.html 同款路径,
+  // 由手机浏览器原生渲染 WebRTC 音轨。不再用音量/电平阈值判断链路死活 —— 电台语音
+  // 本来就有静音间隔, 原先 3s RMS 探针把正常链路误杀成每 3s 重连一次(卡顿根因)。
+  // 现在只看 transport 事实: pc.getStats() 的 inbound-rtp bytesReceived 是否增长。
+  // TX: getUserMedia -> addTrack; 用 track.enabled 跟随 PTT, 只在按住时推流(设备侧才发射)。
+  // 降级: 仅在 WebRTC 握手未完成时用 WSS 音频; PC connected 后一律以 WebRTC 为准,
+  // 收不到 RTP 超过 6s 才重启 WebRTC 重新协商, 不长期退回 WSS。
+  var wrPc = null, wrMicStream = null;
+  var wrMicSender = null;           // v1.88: TX 轨道的 RTCRtpSender, PTT 用 replaceTrack 真正挂/摘轨
+  var wrMicTrack = null;            // v1.88: 保持 live 的本地麦克风轨, 避免 stop() 后无法恢复
+  var wrRunning = false, wrOfferSeen = false, wrHelloSent = false;
+  var wrPendingCands = [];
+  var wrConnected = false;          // PC connected 即屏蔽 WSS 音频, 之后只认 WebRTC
+  var wrAudioEl = null;             // <audio id=wr-audio>: WebRTC RX 标准输出
+  var wrRxStatsTimer = null;        // RTP 收/发看门狗 (基于 getStats, 与音量无关)
+  var wrRtpLastBytes = -1;
+  var wrRtpLastPkts = -1;           // v1.87 诊断: 收包增量
+  var wrRtpIdleSince = 0;
+  var wrRxDiagTick = 0;             // v1.87 诊断: getStats 周期计数
+  var wrConcealLast = -1;           // v1.89 诊断: NetEq 静音隐藏样本上次值(断续直接证据)
+  var wrDroppedLast = -1;           // v1.89 诊断: 解码丢帧上次值
+  var wrTxLastBytes = -1;           // v1.88 诊断: 出站字节增量
+  var wrTxLastPkts = -1;            // v1.88 诊断: 出站包增量
+  var wrTxDiagTick = 0;             // v1.88 诊断: TX 周期计数
+  var wrTxHealing = false;          // v1.88: replaceTrack 自愈防重入
+  var wrTxHealToken = 0;            // v1.88: 丢弃过期自愈 Promise
+
+  function wrLog() {
+    console.log.apply(console, ['[webrtc]'].concat(Array.prototype.slice.call(arguments)));
+  }
+  // 信令走已认证的 WSS 长连接, 不再新建 HTTPS(避免踢掉 WSS 控制面)。
+  function wrSignal(obj) {
+    if (!ws || ws.readyState !== 1) { wrLog('信令丢弃: WSS 未连接'); return; }
+    obj.t = 'wr_signal';
+    send(obj);
+  }
+  // v1.89 诊断回传: 把 RX/TX 诊断行经已认证 WSS 送设备打串口。独立消息类型,
+  // 不进 webrtc_bridge_on_signal, 不影响 ICE/DTLS/音频。2s 一次, 负载极小。
+  function wrDiagToDev(line) {
+    if (!ws || ws.readyState !== 1 || !authed) return;
+    try { ws.send(JSON.stringify({ t: 'wr_diag', v: line })); } catch (e) {}
+  }
+  function wrSignalState(on) {
+    wrConnected = !!on;
+    // v1.88: 连上瞬间按当前 PTT 状态补挂/摘 TX 轨道。握手期间用户若已按下
+    // PTT, getUserMedia 完成时的 wrGateMic(txActive) 已挂上；断链期间状态
+    // 变化则以这里为准, 防止"界面 TX、sender 空轨"不同步。
+    if (on) wrGateMic(txActive);
+    // 关闭/断链时拆掉 WebRTC RX 与 RTP 看门狗, 恢复 WSS 音频(握手期兜底)。
+    if (!on) {
+      wrStopRxWatch();
+      // v1.88: 同步摘掉本地 TX 轨道。旧实现只解 PTT(txActive)不改 sender,
+      // 断链/重连期浏览器仍向旧 PC 推麦克风, 设备侧收到静音帧后会被
+      // app_note_tx_frame() 误当有效发射帧, 看门狗因而被假续命。
+      wrGateMic(false);
+      // v1.88: WebRTC 断链但用户仍按着 PTT 时, 恢复 WSS 音频兜底工作let。
+      // 正常连接时由 wrHandleOffer 的 WebRTC 轨推流, 不再重复开第二路 mic。
+      if (txActive) startMicWorklet();
+      if (wrAudioEl) {
+        try { wrAudioEl.pause(); } catch (e) {}
+        try { wrAudioEl.srcObject = null; } catch (e) {}
+      }
+    }
+  }
+  // 手机端 autoplay 策略: 任意真实触摸/点击都尝试解锁 <audio> 与 AudioContext。
+  // 登录、PTT 等本来就是手势, 这里做统一兜底(刷新后自动登录也只需用户碰一下屏幕)。
+  function wrUnlockAudio() {
+    try {
+      if (wrAudioEl && wrAudioEl.srcObject && wrAudioEl.paused) {
+        var p = wrAudioEl.play();
+        if (p && p.catch) p.catch(function () {});
+      }
+    } catch (e) {}
+    try { if (actx && actx.state === 'suspended') actx.resume(); } catch (e) {}
+  }
+  document.addEventListener('pointerdown', wrUnlockAudio, true);
+  document.addEventListener('click', wrUnlockAudio, true);
+  function wrStopRxWatch() {
+    if (wrRxStatsTimer) { clearInterval(wrRxStatsTimer); wrRxStatsTimer = null; }
+    wrRtpLastBytes = -1;
+    wrRtpLastPkts = -1;
+    wrRtpIdleSince = 0;
+    wrRxDiagTick = 0;
+    wrTxLastBytes = -1;
+    wrTxLastPkts = -1;
+    wrTxDiagTick = 0;
+  }
+  // TX 轨道自愈: PTT 按住但出站 RTP 停滞时, 只重挂 audio sender, 不动 PC/RX。
+  // 依据 replaceTrack(null)->replaceTrack(track) 无需重新协商的 WebRTC 语义;
+  // 若轨道已 ended 则重新 getUserMedia 取一条 live 轨 (sepfy 前端 mute/unmute
+  // 同款思路), 否则只做 detach/attach 避免每次 PTT 重复授权框。
+  function wrHealTx() {
+    if (wrTxHealing || !wrPc || wrPc.connectionState !== 'connected' ||
+        !txActive || !wrMicSender) return;
+    wrTxHealing = true;
+    var token = ++wrTxHealToken;
+    var pc = wrPc, sender = wrMicSender;
+    function done() { if (token === wrTxHealToken) wrTxHealing = false; }
+    function alive() {
+      return pc === wrPc && wrMicSender === sender && txActive &&
+             wrPc.connectionState === 'connected';
+    }
+    var target = wrMicTrack;
+    var step;
+    if (!target || target.readyState !== 'live') {
+      wrLog('TX 自愈: 轨道已结束, 重新 getUserMedia');
+      step = navigator.mediaDevices.getUserMedia({
+        audio: { autoGainControl: false, noiseSuppression: true, echoCancellation: false },
+        video: false
+      }).then(function (stream) {
+        if (!alive()) {
+          stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          return null;
+        }
+        if (wrMicStream) {
+          wrMicStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+        }
+        wrMicStream = stream;
+        wrMicTrack = stream.getAudioTracks()[0] || null;
+        return wrMicTrack;
+      });
+    } else {
+      step = (sender.track ? sender.replaceTrack(null) : Promise.resolve()).then(function () {
+        return alive() ? target : null;
+      });
+    }
+    step.then(function (track) {
+      if (!track || !alive()) return;
+      return sender.replaceTrack(track).then(function () {
+        wrLog('TX 自愈完成, sender.track=' + (sender.track ? sender.track.readyState : 'null'));
+      });
+    }).catch(function (e) {
+      wrLog('TX 自愈失败', e && e.message);
+    }).then(done, done);
+  }
+  // RX 输出走官方 <audio srcObject>; 看门狗只认 getStats 的 inbound-rtp 字节增长。
+  // 收不到 RTP 超过 6s (真断流) 才关 PC 重新协商; 电台没语音时 RTP 仍在持续到达
+  // (设备每 20ms 固定发一帧, 静音也发), 所以绝不会把正常通话误杀。
+  function wrStartRxWatch() {
+    wrStopRxWatch();
+    wrRxStatsTimer = setInterval(function () {
+      var pc = wrPc;
+      if (!pc || pc.connectionState !== 'connected') return;
+      pc.getStats().then(function (report) {
+        if (pc !== wrPc || pc.connectionState !== 'connected') return;
+        var bytes = 0, pkts = 0, lost = 0, jitter = 0;
+        var conceal = 0, dropped = 0;  // v1.89: NetEq 静音填充/解码丢帧, 断续直接证据
+        var txBytes = 0, txPkts = 0;   // v1.88: TX 出站统计, 与 RX 同一份 getStats
+        report.forEach(function (st) {
+          if (st.type === 'inbound-rtp' && (st.kind === 'audio' || st.mediaType === 'audio')) {
+            bytes += st.bytesReceived || 0;
+            pkts += st.packetsReceived || 0;
+            lost += st.packetsLost || 0;
+            jitter = Math.max(jitter, st.jitter || 0);
+            conceal += st.concealedSamples || 0;   // v1.89
+            dropped += st.framesDropped || 0;      // v1.89
+          } else if (st.type === 'outbound-rtp' && (st.kind === 'audio' || st.mediaType === 'audio')) {
+            txBytes += st.bytesSent || 0;
+            txPkts += st.packetsSent || 0;
+          }
+        });
+        var now = Date.now();
+        // v1.87 诊断: 每 2s 打印一行。收包增量判断 RTP 是否稳定到达; 丢包/jitter 判断网络;
+        // audio 的 paused/ready/track 判断 <audio> 渲染是否卡住。只读, 不改变播放行为。
+        var dBytes = wrRtpLastBytes < 0 ? 0 : bytes - wrRtpLastBytes;
+        var dPkts = wrRtpLastPkts < 0 ? 0 : pkts - wrRtpLastPkts;
+        var dConceal = wrConcealLast < 0 ? 0 : conceal - wrConcealLast;
+        var dDropped = wrDroppedLast < 0 ? 0 : dropped - wrDroppedLast;
+        var ae = wrAudioEl;
+        var atrack = (ae && ae.srcObject && ae.srcObject.getAudioTracks()) ? ae.srcObject.getAudioTracks()[0] : null;
+        var rxLine = 'RX诊断#' + (++wrRxDiagTick) +
+              ' 收包=' + pkts + '(+' + dPkts + ')' +
+              ' 字节+=' + dBytes +
+              ' 丢包=' + lost +
+              ' jitter=' + (jitter * 1000).toFixed(1) + 'ms' +
+              ' 静音填充+=' + dConceal +
+              ' 丢帧+=' + dDropped +
+              ' | audio[paused=' + (ae ? ae.paused : '-') +
+              ' ready=' + (ae ? ae.readyState : '-') +
+              ' muted=' + (ae ? ae.muted : '-') +
+              ' track=' + (atrack ? atrack.readyState : '-') + ']';
+        wrLog(rxLine);
+        wrDiagToDev(rxLine);   // v1.89: 回传设备打串口, 无需用户贴 console
+        // v1.88 TX诊断: 出站 RTP 是否真在增长; sender.track=null 表示 PTT 松开的
+        // 真实摘轨态, 而不是旧实现 enabled=false 仍假推静音帧。
+        var dTxPkts = wrTxLastPkts < 0 ? 0 : txPkts - wrTxLastPkts;
+        var dTxBytes = wrTxLastBytes < 0 ? 0 : txBytes - wrTxLastBytes;
+        var strack = wrMicSender ? wrMicSender.track : null;
+        var txLine = 'TX诊断#' + (++wrTxDiagTick) +
+              ' PTT=' + (txActive ? 'on' : 'off') +
+              ' 发包=' + txPkts + '(+' + dTxPkts + ')' +
+              ' 字节+=' + dTxBytes +
+              ' | sender[track=' + (strack ? strack.readyState : 'null') +
+              ' enabled=' + (strack ? strack.enabled : '-') + ']' +
+              ' micTrack=' + (wrMicTrack ? wrMicTrack.readyState : '-');
+        wrLog(txLine);
+        wrDiagToDev(txLine);   // v1.89: 回传设备打串口
+        // PTT 按住却没有出站 RTP 增长 = sender 轨道失联(权限回收/浏览器挂起/
+        // replaceTrack 没生效)。设备侧 3s 无帧会安全松 PTT, 这里只做前端补挂,
+        // 不重开 PC、不碰 RX, 避免把正常收听打断。
+        if (txActive && wrTxLastPkts >= 0 && dTxPkts === 0) {
+          wrLog('TX 出站停滞, 尝试补挂轨道');
+          wrHealTx();
+        }
+        wrTxLastPkts = txPkts;
+        wrTxLastBytes = txBytes;
+        wrRtpLastPkts = pkts;
+        wrConcealLast = conceal;
+        wrDroppedLast = dropped;
+        if (bytes > wrRtpLastBytes) {
+          if (wrRtpLastBytes < 0) wrLog('WebRTC RX 收到 RTP 音频 pkts=' + pkts + ' bytes=' + bytes);
+          wrRtpLastBytes = bytes;
+          wrRtpIdleSince = 0;
+          // <audio> 被 autoplay 拦着时持续重试播放(有手势后立即解锁)
+          if (wrAudioEl && wrAudioEl.paused) {
+            var p = wrAudioEl.play();
+            if (p && p.catch) p.catch(function () {});
+          }
+          return;
+        }
+        if (wrRtpIdleSince === 0) { wrRtpIdleSince = now; return; }
+        if (now - wrRtpIdleSince >= 6000) {
+          wrLog('WebRTC RX 无 RTP 超过 6s, 重启 WebRTC 重新协商');
+          wrStopRxWatch();
+          wrClosePc();
+          wrScheduleReconnect();
+        }
+      }).catch(function () {});
+    }, 2000);
+  }
+  function wrAttachRx(stream) {
+    if (!wrAudioEl) wrAudioEl = document.getElementById('wr-audio');
+    wrStopRxWatch();
+    try {
+      if (wrAudioEl) {
+        wrAudioEl.srcObject = stream;
+        wrAudioEl.muted = false;
+        wrAudioEl.volume = 1;
+        var pr = wrAudioEl.play();
+        if (pr && pr.then) {
+          pr.then(function () {
+            wrLog('RX <audio> 播放中, paused=' + wrAudioEl.paused);
+          }).catch(function () { wrLog('audio.play() 待用户手势解锁'); });
+        }
+      }
+      wrLog('RX 已接入 <audio srcObject>, track=' +
+            (stream.getAudioTracks()[0] ? stream.getAudioTracks()[0].readyState : '-'));
+      wrStartRxWatch();
+    } catch (e) {
+      wrLog('RX 接入失败:', e && e.message);
+    }
+  }
+  // v1.105: 只把 RFC1918 私网 IPv4 host 候选送给 esp_peer, 不再要求"与页面同 /24"。
+  // 原因: ZeroTier/蒲公英路由模式下, 浏览器拿到的是虚拟网段 IP(如 10.243.x.x /
+  // 172.x.x.x), 而页面用的是 ESP32 物理 LAN IP(如 192.168.1.x)——两者不同段,
+  // 旧的同 /24 过滤会把全部候选挡掉 -> WebRTC 永远建连失败, 音频只能走 WSS μ-law。
+  // 设备端 remote_candidate_ok() 本就放行所有 RFC1918 私网, 这里对齐两端。
+  // 仍挡: TCP(esp_peer 只支持 UDP, issue #119) / IPv6 / mDNS / 公网 IP。
+  // 候选数量改由 wrCandSent 上限控制(见 onicecandidate), 防挤爆 esp_peer 10 槽位。
+  var wrCandSent = 0;                      // 本次 PC 已上报的候选数, wrCreatePC 时清零
+  function wrPrivateV4(ip) {
+    var o = ip.split('.').map(Number);
+    if (o.length !== 4 || o.some(function (x) { return isNaN(x) || x < 0 || x > 255; })) return false;
+    return (o[0] === 10) ||
+           (o[0] === 172 && o[1] >= 16 && o[1] <= 31) ||
+           (o[0] === 192 && o[1] === 168) ||
+           (o[0] === 169 && o[1] === 254);   // link-local
+  }
+  function wrCandidateOk(cand) {
+    var p = (cand || '').split(/\s+/);
+    if (p.length < 6) return false;
+    // esp_peer 只支持 UDP (乐鑫官方 issue #119: "lib only support UDP candidate,
+    // filter out TCP ones to decrease the actual candidates number")。
+    // 浏览器的 TCP 候选端口是标准 discard 端口 9 (实测日志 `candidate:... 1 tcp
+    // ... 192.168.1.143 9 typ host`), 放行会占满 esp_peer 的 10 个 remote 槽位
+    // 并让 ICE 选中不可达 pair -> CONNECT_FAILED。p[2] 就是 transport 字段。
+    if (p[2] !== 'udp') return false;                                 // 挡 TCP
+    var ip = p[4];
+    if (ip.indexOf('.') < 0 || /\.local$/i.test(ip)) return false;   // 挡 IPv6 / mDNS
+    if (!wrPrivateV4(ip)) return false;                               // 挡公网 IP
+    // v1.105: 不再按 location.hostname 的 /24 过滤。ZeroTier/蒲公英下浏览器
+    // 虚拟网卡 IP 与 ESP32 物理 LAN IP 不同段, 同 /24 会误杀全部候选。
+    return true;                                                       // 放行所有私网 IPv4
+  }
+  function wrCreatePC() {
+    if (wrPc) return wrPc;
+    // 审计⑧(v1.82): 闭包捕获本次 pc。所有事件回调读 pc 而非全局 wrPc ——
+    // wrClosePc() 会先 close() 再 wrPc=null, 旧 PC 异步事件(尤其 closed)触发时
+    // 若读全局 wrPc 得到 null -> TypeError; 若此时已建新 PC -> 旧事件误判新 PC
+    // 状态, 触发错误重连。闭包捕获后每个 PC 只看自己的状态, 彻底隔离新旧。
+    var pc = new RTCPeerConnection({
+      // 设备与浏览器在同一局域网, 不需要 STUN; 加了只会多出 IPv6/VPN 候选,
+      // 挤爆 esp_peer 的 10 个 remote candidate 槽位(串口实证 "over limited 10")。
+      iceServers: [],
+      sdpSemantics: 'unified-plan'
+    });
+    wrPc = pc;
+    wrCandSent = 0;             // 新 PC 重新计数 (避免重连后累计挡住候选)
+    pc.onicecandidate = function (e) {
+      if (pc !== wrPc) return;   // 旧 PC 的在途候选不再上报
+      if (!e.candidate) return;
+      var cand = e.candidate.candidate || '';
+      if (!wrCandidateOk(cand)) {
+        wrLog('忽略候选(非私网UDP)', cand.split(/\s+/)[4] || cand);
+        return;
+      }
+      // 放宽到所有私网段后, 用数量上限替代旧的 /24 限制, 防挤爆 esp_peer 10 槽位。
+      // 6 < 10 留余量给同一候选的多次回调; 达到上限后只记日志不再上报。
+      if (wrCandSent >= 6) {
+        wrLog('候选达上限6,丢弃', cand.split(/\s+/)[4] || cand);
+        return;
+      }
+      wrCandSent++;
+      wrSignal({ type: 'candidate', candidate: cand });
+    };
+    pc.oniceconnectionstatechange = function () {
+      if (pc !== wrPc) return;   // 旧 PC 事件忽略
+      wrLog('ICE', pc.iceConnectionState);
+      if (pc.iceConnectionState === 'failed') { try { pc.restartIce(); } catch (e) {} }
+    };
+    pc.onconnectionstatechange = function () {
+      if (pc !== wrPc) return;   // 旧 PC 事件忽略, 不误判/不触发新 PC 重连
+      wrLog('PC 状态', pc.connectionState);
+      if (pc.connectionState === 'connected') {
+        wrSignalState(true);    // 握手完成即切到 WebRTC, 之后只认 WebRTC
+      } else if (['disconnected', 'failed', 'closed'].indexOf(pc.connectionState) >= 0) {
+        wrSignalState(false);   // 退回 WSS 音频, 重连期间不静默
+        wrScheduleReconnect();  // 浏览器主导重连 (对齐官方 no_auto_reconnect=true)
+      }
+    };
+    // RX: 远端(电台)音频 -> AudioContext(MediaStreamSource->masterGain)。
+    // 不用 <audio> 元素: 移动端(Android/iOS Edge) autoplay 策略会静默拒绝
+    // 未解锁元素的 play(), catch 吞错 -> "只有 WSS 一秒声, 之后静音"。
+    // AudioContext 已在登录/PTT 手势里 resume() 解锁, 复用它一定能出声。
+    pc.ontrack = function (e) {
+      if (pc !== wrPc) return;
+      wrLog('ontrack', e.track && e.track.kind);
+      var st = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+      wrAttachRx(st);
+    };
+    return pc;
+  }
+  function wrClosePc() {
+    wrSignalState(false);
+    if (wrPc) { try { wrPc.close(); } catch (e) {} wrPc = null; }
+    if (wrMicStream) {
+      wrMicStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      wrMicStream = null;
+    }
+    wrMicSender = null;            // v1.88: 旧 PC 的 sender 随 PC 一起作废
+    wrMicTrack = null;
+    wrPendingCands = [];
+    wrOfferSeen = false;
+  }
+  function wrHandleOffer(msg) {
+    // 对齐乐鑫官方 webrtc_test.html: 已有"已回 answer/已连通"的 PC 时忽略重复 offer。
+    // v1.84: 若 PC 还没有回 answer(wrOfferSeen=false, 仍在 getUserMedia/协商准备中)
+    // 就收到新 offer, 说明前一条是旧会话残留 offer —— 关掉它改用新 offer, 否则
+    // 浏览器拿旧 ICE 参数去连设备新 agent, 串口实证卡 state=6(无 PeerBinding/DTLS)。
+    if (wrPc) {
+      if (wrOfferSeen || wrPc.connectionState === 'connected') {
+        wrLog('忽略 offer: 已有 PC(等 bye 才重建)', wrPc.signalingState);
+        return;
+      }
+      wrLog('旧 PC 未回 answer, 新 offer 到达 -> 丢弃旧 PC 重建');
+      wrClosePc();
+    }
+    wrLog('收到 offer, 建连');
+    var pc = wrCreatePC();
+    // 与已验证握手原型一致: 必须先 getUserMedia+addTrack, 再 setRemoteDescription/createAnswer。
+    // 若先回 answer 后加轨, TX 轨道不在本次 SDP 协商里, 浏览器不会真正发送麦克风音频。
+    // 闭包捕获 pc: 旧 PC 被替换后在途 Promise 不得再碰新 wrPc(否则旧 offer 污染新协商)。
+    var prep = Promise.resolve();
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      prep = navigator.mediaDevices.getUserMedia({ audio: {
+        autoGainControl: false, noiseSuppression: true, echoCancellation: false
+      } }).then(function (stream) {
+        if (pc !== wrPc) {
+          stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          return;
+        }
+        wrMicStream = stream;
+        var tr = stream.getAudioTracks()[0];
+        if (tr) {
+          // v1.88: 轨道本身恒 live/enabled, PTT 由 sender.replaceTrack() 真挂/摘。
+          // 对齐 sepfy/sepfy.github.io webrtc/index.html onMuted() 的 replaceTrack
+          // 思路, 但不 stop() 轨道 (stop 后必须再次 getUserMedia, 移动端 PTT 延迟不可接受)。
+          tr.enabled = true;
+          wrMicTrack = tr;
+          wrMicSender = pc.addTrack(tr, stream);
+          wrGateMic(txActive);
+        }
+        wrLog('TX 轨道已加入, sender=' + (wrMicSender && wrMicSender.track ? 'live' : 'null') +
+              ' PTT=' + (txActive ? 'on' : 'off'));
+      }).catch(function (err) { wrLog('麦克风获取失败, 仅 RX', err && err.name); });
+    } else { wrLog('无麦克风 API, 仅 RX'); }
+    return prep.then(function () {
+      if (pc !== wrPc) return;
+      return pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp })
+        .then(function () {
+          if (pc !== wrPc) return;
+          for (var i = 0; i < wrPendingCands.length; i++) {
+            try { pc.addIceCandidate(wrPendingCands[i]); } catch (e) {}
+          }
+          wrPendingCands = [];
+          return pc.createAnswer();
+        })
+        .then(function (answer) {
+          if (pc !== wrPc) return null;
+          return pc.setLocalDescription(answer).then(function () { return answer; });
+        })
+        .then(function (answer) {
+          if (!answer || pc !== wrPc) return;
+          return wrSignal({ type: 'answer', sdp: answer.sdp });
+        })
+        .then(function () {
+          if (pc !== wrPc) return;
+          wrOfferSeen = true; wrLog('answer 已发送');
+        });
+    }).catch(function (err) {
+      if (pc !== wrPc) return;
+      // 审计⑨(v1.82): 协商失败(SDP 非法/状态冲突)必须关闭 PC, 不能只打日志。
+      // 否则 wrPc 残留非空 -> 之后所有 offer 都被"已有 PC"忽略 -> 永久卡死
+      // 直到用户刷新。对齐官方 webrtc_test.html: handleOffer 出错走 hangup 关闭。
+      wrLog('协商失败, 关闭 PC 并重连', err && err.message);
+      wrClosePc();
+      wrScheduleReconnect();   // 关旧 PC 后重发 hello, 请设备重新发 offer
+    });
+  }
+  function wrHandleCandidate(msg) {
+    // 审计⑪(v1.82): 无 PC 时直接丢弃, 对齐官方 webrtc_test.html:1029。
+    // 旧实现无 PC 也入 wrPendingCands, wrClosePc 后在途旧候选可能套到下一台
+    // 新 PC(ufrag 不同 -> addIceCandidate 报错), 干扰新连接。
+    if (!wrPc) { wrLog('无 PC, 丢弃候选'); return; }
+    if (!wrPc.remoteDescription) {
+      wrPendingCands.push(new RTCIceCandidate({
+        candidate: msg.candidate, sdpMid: msg.sdpMid || '0', sdpMLineIndex: msg.sdpMLineIndex || 0
+      }));
+      return;
+    }
+    try { wrPc.addIceCandidate(new RTCIceCandidate({
+      candidate: msg.candidate, sdpMid: msg.sdpMid || '0', sdpMLineIndex: msg.sdpMLineIndex || 0
+    })); } catch (e) { wrLog('加候选失败', e && e.message); }
+  }
+  // 设备经 WSS 推来的信令(offer/candidate/bye)统一入口。替代原 HTTPS GET 轮询:
+  // 设备把 esp_peer 队列里的消息包装成 {"t":"wr_sig",...} 从 WSS 下发, 无新 TLS 连接。
+  function wrHandleRemoteMsg(m) {
+    if (!m || !m.type) return;
+    if (m.type === 'offer') wrHandleOffer(m);
+    else if (m.type === 'candidate') wrHandleCandidate(m);
+    else if (m.type === 'bye') { wrLog('收到 bye, 关闭旧 PC 等待新 offer'); wrClosePc(); }
+  }
+  function wrStart() {
+    if (wrRunning) return;
+    wrRunning = true;
+    wrLog('启动 WebRTC(信令走 WSS)');
+    // hello 只发一次。WSS 重连会反复触发 auth_ok, 若每次都 hello,
+    // esp_peer 就会反复新建连接/发 offer, 音频和屏幕都会被冲垮。
+    if (!wrHelloSent) { wrSignal({ type: 'hello' }); wrHelloSent = true; }
+  }
+  function wrStop() {
+    if (!wrRunning && !wrPc) return;
+    wrRunning = false;
+    wrClosePc();
+    try { wrSignal({ type: 'bye' }); } catch (e) {}
+    wrLog('已停止, 退回 WSS 音频');
+  }
+  // 浏览器主导重连 (严格对齐乐鑫官方 no_auto_reconnect=true):
+  // 设备断链后只置状态、不自动重连; PC 转入 disconnected/failed 时由本函数
+  // 重发 hello -> 设备 hello 分支置 g_offer_pending -> peer_task 发新 offer
+  // -> 浏览器正常建连。职责单一在浏览器, 杜绝设备+浏览器双向重连竞争振荡。
+  // - 2s 去抖: 屏蔽 disconnected->connected 的瞬时抖动, 避免无谓重建。
+  // - wrReconnecting 防重入: wrClosePc() 自身触发的 closed 事件不得再次排队。
+  var wrReconnectTimer = null, wrReconnecting = false;
+  function wrScheduleReconnect() {
+    if (!wrRunning || wrReconnecting || wrReconnectTimer) return;
+    wrReconnectTimer = setTimeout(function () {
+      wrReconnectTimer = null;
+      if (!wrRunning) return;
+      if (wrPc && wrPc.connectionState === 'connected') return;  // 期间自愈了
+      wrReconnecting = true;
+      wrLog('PC 断开, 关旧 PC + 重发 hello 请求新 offer');
+      wrClosePc();                       // 清空旧 PC, 否则新 offer 被"已有 PC"忽略
+      wrSignal({ type: 'hello' });        // 设备 hello 分支置 g_restart_pending
+      setTimeout(function () {
+        wrReconnecting = false;
+        // 审计⑩(v1.82): 3s 锁窗口内若新 PC 又 failed, 那次 wrScheduleReconnect
+        // 因 wrReconnecting=true 被吞掉且无后续状态变化 -> 卡到刷新。
+        // 锁释放时补查一次: 仍在断连态就再调度一轮, 形成自愈闭环。
+        if (wrPc && ['disconnected', 'failed'].indexOf(wrPc.connectionState) >= 0) {
+          wrLog('锁释放后 PC 仍断连, 补充重连调度');
+          wrScheduleReconnect();
+        }
+      }, 3000);  // 给新 PC 建立留窗口
+    }, 2000);
+  }
+  // TX 轨道门控 (v1.88): 跟随 PTT 真挂/摘 RTCRtpSender.track。
+  // 旧实现只改 track.enabled=false —— 轨道仍在推静音帧, 设备 peer_audio_cb
+  // 照收并喂 PTT 看门狗, 属于"假发射帧"。对齐 sepfy/sepfy.github.io
+  // webrtc/index.html onMuted() 的 replaceTrack 思路(但保留 live 轨道,
+  // 避免 stop() 后要重新 getUserMedia)。
+  function wrGateMic(on) {
+    var want = !!on;
+    if (!wrMicSender || !wrMicTrack) {
+      // getUserMedia 还在途中: 状态由 wrHandleOffer 完成后按 txActive 补挂。
+      return;
+    }
+    if (wrMicTrack.readyState !== 'live') {
+      wrLog('TX 轨道已结束, 无法恢复 (readyState=' + wrMicTrack.readyState + ')');
+      return;
+    }
+    var target = want ? wrMicTrack : null;
+    if (wrMicSender.track === target) return;   // 已处于目标态, 不重复 replaceTrack
+    try {
+      var p = wrMicSender.replaceTrack(target);
+      if (p && p.catch) p.catch(function (e) {
+        wrLog('TX replaceTrack 失败', e && e.message);
+        // 兜底: 若浏览器不支持摘轨, 退回 enabled 门控, 至少停止真实音频。
+        wrMicTrack.enabled = want;
+      });
+      wrLog('TX 轨道 ' + (want ? '挂上' : '摘下') + ', sender.track=' +
+            (wrMicSender.track ? wrMicSender.track.readyState : 'null'));
+    } catch (e) {
+      wrLog('TX replaceTrack 异常, 退回 enabled', e && e.message);
+      wrMicTrack.enabled = want;
+    }
+  }
 
   // ---- UI 更新 ----
   function fmtMhz(hz) { return (hz / 1000000).toFixed(3); }
@@ -938,6 +1511,9 @@ body::after {
     ws.onclose = function () {
       elWs.textContent = '已断开';
       authed = false;
+      // WSS 断开不再停 WebRTC: 媒体面走 HTTPS 信令, 与 WSS 控制面独立。
+      // 之前每次 WSS 被 HTTPS 轮询踢掉都 wrStop + 重连后 hello, 导致 offer 风暴、
+      // 按键/屏幕帧随 WSS 反复断连而丢失。PTT 由服务端看门狗/会话结束释放。
       // 【健壮性】断联时复位本地 PTT 状态。服务端会话结束会 app_release_ptt
       // 松开电台, 但本页若正按着 PTT(txActive/pttHeld=true), 不复位会导致:
       //  1) worklet 继续对着断开的 WS 空发帧; 2) 重连后 UI 卡在 TX、RX 音频被
@@ -961,11 +1537,21 @@ body::after {
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
         handleText(msg);
       } else {
-        // 二进制: RX 音频
+        // 二进制: 屏帧 0x03(行差量) / RX 音频 0x80|seq(6bit) / 旧 0x01
         var u8 = new Uint8Array(ev.data);
-        if (u8[0] === 0x01 && u8.length > 1) {
-          if (!txActive) playUlaws(u8.subarray(1));
+        if (u8.length >= 3 && u8[0] === 0x03) { handleLcdBin(u8); return; }
+        var seq = -1, pcm;
+        if (u8.length > 1 && (u8[0] & 0x80) !== 0) {
+          seq = u8[0] & 0x3F;
+          pcm = u8.subarray(1);
+        } else if (u8[0] === 0x01 && u8.length > 1) {
+          pcm = u8.subarray(1);
+        } else {
+          return;   // 未知帧头, 丢弃(安全降级)
         }
+        // WebRTC 连上后 RX 走 ontrack(<audio>), 不再播放 WSS 帧, 避免同一路音频双份叠加。
+        // WebRTC 未连上/降级时照旧用 WSS 帧播放(v1.70 行为)。
+        if (!txActive && !wrConnected) playUlaws(pcm, seq);
       }
     };
   }
@@ -997,11 +1583,13 @@ body::after {
   //   3) 字形本身仍是电台点阵(改不了), 优化的是"点"的观感与对比度。
   // 注: 位图是电台物理屏的镜像 —— 物理屏显示什么这里就显示什么, 零字段定义。
   var lcdShown = false;
-  var LCD_SS = 4;                         // 超采样倍率 (每逻辑像素 = 4×4 物理像素)
+  // v1.69: 超采样 4→3, 渲染循环量降到约 56%, 点阵更新更跟手; 观感仍保留柔边。
+  var LCD_SS = 3;                         // 超采样倍率 (每逻辑像素 = 3×3 物理像素)
   var _lcdDot = null;                     // 预渲染的发光圆点 RGBA 精灵 (RGBA 数组)
-  // v1.57 点阵饱满化: 4×4 格平均 alpha 目标 90%。r0=1.51/r1=3.4(span1.89):
-  // 中心 255 / 4 边点 245 / 4 角点 173, 填充率≈90%, 点阵连成整片只留四角微暗层次。
-  // (演进: v1.55 0.9/1.9=41% -> v1.56 1.45/2.5=78% -> v1.57 1.51/3.4=90%)
+  // 圆点柔边阈值按超采样倍率等比缩放 (基准 4×4: r0=1.51/r1=3.4), 保持观感一致。
+  // v1.69 S=3: r0=1.15/r1=2.55(span1.4), 中心全亮、边缘微暗, 填充率≈90%。
+  var DOT_R0 = 1.51 * LCD_SS / 4, DOT_R1 = 3.4 * LCD_SS / 4;
+  var DOT_SPAN = DOT_R1 - DOT_R0;
   function buildLcdDot() {
     var S = LCD_SS, half = S / 2;
     var dot = new Uint8ClampedArray(S * S * 4);
@@ -1009,64 +1597,106 @@ body::after {
       for (var x = 0; x < S; x++) {
         var dx = x + 0.5 - half, dy = y + 0.5 - half;
         var dist = Math.sqrt(dx * dx + dy * dy);
-        var a = dist <= 1.51 ? 255 : (dist >= 3.4 ? 0 : Math.round(255 * (3.4 - dist) / 1.89));
+        var a = dist <= DOT_R0 ? 255 : (dist >= DOT_R1 ? 0 : Math.round(255 * (DOT_R1 - dist) / DOT_SPAN));
         var i = (y * S + x) * 4;
         dot[i] = 228; dot[i + 1] = 246; dot[i + 2] = 255; dot[i + 3] = a;  // 冷白青亮点
       }
     }
     return dot;
   }
-  function renderLcd(msg) {
+  // v1.104: 完整快照缓存 + 行级差量重绘。设备只发行掩码标记的变化行,
+  // 前端只重绘这些行; 静态画面 0 字节、0 次 putImageData。
+  var lcdBuf = new Uint8Array(8 * 128);   // 完整 1024B 快照(电台逻辑位图)
+  var lcdImg = null, lcdCtx = null;       // 缓存 ImageData / context
+  var _lcdW = 0, _lcdRowH = 0;
+  function lcdEnsureCanvas() {
     var c = $('lcd-real');
-    if (!c || !msg.b64) return;
-    var bin;
-    try { bin = atob(msg.b64); } catch (e) { return; }
-    if (bin.length < 1024) return;
-    // v1.56: 四周留 PAD 个逻辑像素底色边距, 点阵不再顶到 canvas 圆角被裁切;
-    // 底色由近黑 (#0a1a2e) 提亮为呼应 WebUI accent 的深蓝 (#163658)。
+    if (!c) return false;
     var S = LCD_SS, PAD = 3, W = (128 + PAD * 2) * S, H = (64 + PAD * 2) * S;
-    if (c.width !== W) { c.width = W; c.height = H; }   // 防御: 尺寸被外部改动时纠正
-    var ctx = c.getContext('2d');
+    var resized = (c.width !== W);
+    if (resized) { c.width = W; c.height = H; }
+    if (!lcdImg || _lcdW !== W || resized) {
+      _lcdW = W; _lcdRowH = 8 * S;
+      lcdCtx = c.getContext('2d');
+      lcdImg = lcdCtx.createImageData(W, H);
+      var px0 = lcdImg.data;
+      // 底色: 深蓝背光熄灭态 (一次性填满)
+      for (var p = 0; p < px0.length; p += 4) {
+        px0[p] = 22; px0[p + 1] = 54; px0[p + 2] = 88; px0[p + 3] = 255;
+      }
+    }
     if (!_lcdDot) _lcdDot = buildLcdDot();
-    var img = ctx.createImageData(W, H);
-    var px = img.data;
-    // 底色: 深蓝背光熄灭态 (一次性填满, 比逐像素 fillRect 快)
-    for (var p = 0; p < px.length; p += 4) {
-      px[p] = 22; px[p + 1] = 54; px[p + 2] = 88; px[p + 3] = 255;
+    return true;
+  }
+  // 只重绘第 line 行(8 逻辑像素高)到缓存 ImageData, 再局部 putImageData
+  function lcdDrawRow(line) {
+    var S = LCD_SS, PAD = 3, W = _lcdW;
+    var px = lcdImg.data;
+    var y0 = (PAD + line * 8) * S, rowH = _lcdRowH;
+    for (var y = 0; y < rowH; y++) {
+      var base = ((y0 + y) * W) * 4;
+      for (var x = 0; x < W; x++) {
+        var di = base + x * 4;
+        px[di] = 22; px[di + 1] = 54; px[di + 2] = 88; px[di + 3] = 255;
+      }
     }
     var dot = _lcdDot;
-    for (var line = 0; line < 8; line++) {
-      for (var col = 0; col < 128; col++) {
-        var b = bin.charCodeAt(line * 128 + col);
-        if (!b) continue;
-        var row = line * 8;
-        for (var bit = 0; bit < 8; bit++) {
-          if (!(b & (1 << bit))) continue;
-          var ox = (col + PAD) * S, oy = (row + bit + PAD) * S;
-          for (var dy = 0; dy < S; dy++) {
-            for (var dx = 0; dx < S; dx++) {
-              var si = (dy * S + dx) * 4, a = dot[si + 3];
-              if (!a) continue;
-              var di = ((oy + dy) * W + ox + dx) * 4;
-              if (a === 255) {
-                px[di] = dot[si]; px[di + 1] = dot[si + 1]; px[di + 2] = dot[si + 2];
-              } else {
-                // 柔边: 与底色线性混合
-                px[di]     = (dot[si]     * a + px[di]     * (255 - a)) / 255;
-                px[di + 1] = (dot[si + 1] * a + px[di + 1] * (255 - a)) / 255;
-                px[di + 2] = (dot[si + 2] * a + px[di + 2] * (255 - a)) / 255;
-              }
+    for (var col = 0; col < 128; col++) {
+      var b = lcdBuf[line * 128 + col];
+      if (!b) continue;
+      for (var bit = 0; bit < 8; bit++) {
+        if (!(b & (1 << bit))) continue;
+        var ox = (col + PAD) * S, oy = (line * 8 + bit + PAD) * S;
+        for (var dy = 0; dy < S; dy++) {
+          for (var dx = 0; dx < S; dx++) {
+            var si = (dy * S + dx) * 4, a = dot[si + 3];
+            if (!a) continue;
+            var di = ((oy + dy) * W + ox + dx) * 4;
+            if (a === 255) {
+              px[di] = dot[si]; px[di + 1] = dot[si + 1]; px[di + 2] = dot[si + 2];
+            } else {
+              // 柔边: 与底色线性混合
+              px[di]     = (dot[si]     * a + px[di]     * (255 - a)) / 255;
+              px[di + 1] = (dot[si + 1] * a + px[di + 1] * (255 - a)) / 255;
+              px[di + 2] = (dot[si + 2] * a + px[di + 2] * (255 - a)) / 255;
             }
           }
         }
       }
     }
-    ctx.putImageData(img, 0, 0);
+    lcdCtx.putImageData(lcdImg, 0, 0, 0, y0, W, rowH);
+  }
+  function lcdFirstFrame() {
     if (!lcdShown) {
       lcdShown = true;
       var ld = $('lcd-loading');
       if (ld) ld.style.display = 'none';   // 首帧到位, 隐藏"读屏中"提示
     }
+  }
+  // 新协议: 二进制行差量帧 [0x03, seq, mask][变化行 128B...]
+  function handleLcdBin(u8) {
+    if (!lcdEnsureCanvas()) return;
+    var mask = u8[2], need = 3;
+    for (var i = 0; i < 8; i++) if (mask & (1 << i)) need += 128;
+    if (u8.length !== need) return;          // 帧长不符, 安全丢弃
+    var off = 3;
+    for (var line = 0; line < 8; line++) {
+      if (!(mask & (1 << line))) continue;
+      lcdBuf.set(u8.subarray(off, off + 128), line * 128);
+      off += 128;
+      lcdDrawRow(line);
+    }
+    lcdFirstFrame();
+  }
+  // 旧协议降级: 文本 'lcd' 全量 base64 帧
+  function renderLcd(msg) {
+    if (!msg.b64 || !lcdEnsureCanvas()) return;
+    var bin;
+    try { bin = atob(msg.b64); } catch (e) { return; }
+    if (bin.length < 1024) return;
+    for (var i = 0; i < 1024; i++) lcdBuf[i] = bin.charCodeAt(i);
+    for (var line = 0; line < 8; line++) lcdDrawRow(line);
+    lcdFirstFrame();
   }
 
   function handleText(msg) {
@@ -1075,6 +1705,12 @@ body::after {
         authed = true;
         $('login-overlay').style.display = 'none';
         send({ t: 'get_state' });
+        // v1.106: 每次认证通过(含刷新/重连/接管)主动请求一次全量屏帧。
+        // 设备端行差量基线是全局的, 新页面的 lcdBuf 是空的; 若画面没变化,
+        // 差量帧 mask==0 不发, 新页面会一直卡在"正在读取电台屏幕"。
+        // 请求全量后设备端强制 mask=0xFF 发完整基线, 立即显示。
+        send({ t: 'screen' });
+        wrStart();   // 认证通过后启动 WebRTC 媒体面(RX/TX 音频改走 WebRTC)
         // 【PTT 修复】认证通过后才补发断线期间的 PTT 意图, 且必须同步本地状态:
         // 断线时 onclose 已把 txActive/pttHeld 复位成 false, 若只发 set_ptt:true,
         // 电台会发射但本页 txActive=false -> 音频帧被 `if (txActive)` 挡住不发,
@@ -1086,6 +1722,7 @@ body::after {
           updateUI();
           beginMicSession();   // 重建本次会话代次, 丢弃断线前积压的旧帧
           send({ t: 'set_ptt', tx: _pv });
+          wrGateMic(_pv);      // 同步 WebRTC TX 轨道门控
           console.log('[ptt] 认证后补发 PTT tx=' + _pv + ' 并同步本地状态');
         }
         // 【诊断入口】URL 追加 ?ulawtone=1 打开页面: 认证后自动让固件发一次
@@ -1152,6 +1789,11 @@ body::after {
         break;
       case 'hello':
         break;
+      case 'wr_sig':
+        // WebRTC 信令经 WSS 长连接下发(offer/candidate/bye), 不再走 HTTPS 轮询,
+        // 避免新建 TLS 连接踢掉本 WSS 导致按键/屏幕帧丢失。
+        wrHandleRemoteMsg(msg);
+        break;
       case 'auth_required':
         // 服务端会话已被重置(刷新/接管), 静默用本地 token 重新认证。
         // 若不处理, 前端 authed=true 但服务端丢弃所有命令 -> 按键看似无反应。
@@ -1176,14 +1818,14 @@ body::after {
     if ($('login-btn')) $('login-btn').onclick = submitLogin;
     if ($('login-input')) $('login-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitLogin(); });
     // v1.48: 静噪按钮 0-9 生成已移除 (模块已删除)
-    // RX 增益滑块 1~20 (聚焦个位数精调), 拖动实时下发 (节流80ms防命令风暴), 显示当前值
+    // RX 增益滑块 0~2 (步进0.1), 拖动实时下发 (节流80ms防命令风暴), 显示当前值
     (function bindRxGain() {
       var sl = $('rx-gain'), lb = $('rx-gain-value');
       if (!sl || !lb) return;
       var lastSend = 0;
       sl.oninput = function () {
-        var g = parseInt(sl.value, 10);
-        lb.textContent = g + '×';
+        var g = parseFloat(sl.value);
+        lb.textContent = g.toFixed(1) + '×';
         var now = Date.now();
         if (now - lastSend >= 80) {          // 节流: 拖动过程每80ms最多一条
           lastSend = now;
@@ -1191,7 +1833,7 @@ body::after {
         }
       };
       // 松手时补发最终值 (确保节流丢掉的最后一次也落实)
-      sl.onchange = function () { send({ t: 'set_rxgain', g: parseInt(sl.value, 10) }); };
+      sl.onchange = function () { send({ t: 'set_rxgain', g: parseFloat(sl.value) }); };
     })();
     // PTT 模式
     document.querySelectorAll('.ptt-mode-btn').forEach(function (btn) {
@@ -1222,11 +1864,15 @@ body::after {
     // 未认证/未连接一律保留最后一次意图, 由 auth_ok 统一补发并同步本地状态。
     if (ws && ws.readyState === 1 && authed) { pendingPtt = null; send({ t: 'set_ptt', tx: tx }); }
     else pendingPtt = tx;
+    wrGateMic(tx);   // WebRTC TX 轨道随 PTT 门控(只影响媒体推流, WSS set_ptt 控制不变)
   }
   function pttDown(e) {
     if (e) e.preventDefault();
     pttTouched = true;   // 本页已接管自己的 PTT 状态, 不再被全局广播覆盖
-    startMicWorklet();   // 第4步: AudioWorklet 采集 (渲染线程, 无突发灌帧)
+    // v1.88: WebRTC 已连时不要再开第二路 WSS AudioWorklet 采集。
+    // 旧实现每次 PTT 都 getUserMedia 两次(WebRTC 轨 + WSS worklet), 移动端
+    // 容易出现权限/占用冲突; 断链兜底由 wrSignalState(false) 按需启动。
+    if (!wrConnected) startMicWorklet();
     // 不用 authed/radioConnected 拦截: 刷新后这两个标志有竞态窗口会短暂为 false。
     // 服务端 set_ptt 自带 is_connected 判断; 未认证会回 auth_required 由 send() 兜底重认证。
     if (pttMode === 'tap') {
@@ -1303,8 +1949,9 @@ body::after {
   // 页面卸载时主动关闭 WSS, 让设备端 s_active 立即释放 —— 否则刷新时旧连接
   // 未释放, 新页面拿不到槽位, 表现为"刷新好几次才能连上"。
   window.addEventListener('pagehide', function () {
-    try { if (ws) ws.close(); } catch (e) {}
-  });
+      wrStop();
+      try { if (ws) ws.close(); } catch (e) {}
+    });
   window.addEventListener('beforeunload', function () {
     try { if (ws) ws.close(); } catch (e) {}
   });

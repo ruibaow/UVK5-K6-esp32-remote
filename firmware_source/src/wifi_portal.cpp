@@ -280,10 +280,20 @@ void WifiPortal::loop() {
         return;
     }
     if (!down_since) down_since = millis();
+    uint32_t down_ms = millis() - down_since;
+
+    // v1.69: 运行中掉线兜底 —— 连续 90 秒仍连不上原 WiFi 且配网热点未开时,
+    // 自动开启 UVK5-XXXX 配网热点, 让 WebUI/APK 重新能进入配网页重设 WiFi。
+    // 不 clear_config(): 保留原凭据, STA 仍在后台继续重连; 路由器一旦恢复即可自愈。
+    // 仅当 genuinely 长时间失联才开热点, 避开路由器重启的短暂波动。
+    if (down_ms > 90000 && !is_ap_active()) {
+        Serial.println("[wifi] 掉线超90秒, 自动开启配网热点 (原STA凭据保留, 后台继续重连)");
+        start_ap();
+    }
+
     if (millis() - last <= 20000) return;
     last = millis();
     retry++;
-    uint32_t down_ms = millis() - down_since;
     if (retry >= 3 && down_ms > 60000 && _count > 0) {
         // 强制重连: reconnect() 在 WL_DISCONNECTED 卡死时不重新发起扫描
         Serial.printf("[wifi] 强制重连 begin(%s), 掉线 %lu ms\n",

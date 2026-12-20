@@ -1,5 +1,9 @@
 #include "https_server.h"
 #include "tls_cert.h"          // 自签证书 (tools/gen_cert.py 生成, 勿手改)
+#include "app_core.h"          // [WebRTC] webrtc_app_init 声明所在头
+#ifdef UVK5_WEBRTC
+#include "webrtc_bridge.h"     // [WebRTC] 信令桥接
+#endif
 
 #include <WiFi.h>
 #include <lwip/sockets.h>
@@ -54,6 +58,7 @@ static uint32_t                 s_last_kick  = 0;   // 上次踢 WSS 时刻 (防
 // ssl_setup 两块 17.4K), 握手完成后再复位(此时大块余 ~15K 洞, 池落其中,
 // WSS 会话可用) —— 待机态池占大块 9200 (最大块 42996), 由下一次 spawn 归还。
 static uint8_t *s_wsq = nullptr;    // 出站队列 WSQ_SLOTS*WSQ_SLOT_SZ
+static uint8_t *s_wstx = nullptr;   // v1.85: 发送拷出缓冲 (锁外发送不碰环形槽, 防并发覆盖)
 static uint8_t *s_wfb = nullptr;    // 入站原始字节累积 2400
 static uint8_t *s_wfs = nullptr;    // 分片暂存 2400
 // 连接任务静态栈: 开机从整块预分配, 不再于 spawn 时从大块切 10K —— 大块完整
@@ -281,8 +286,14 @@ static bool ws_send_frame(mbedtls_ssl_context *ssl, uint8_t op, const uint8_t *p
 // (IncompleteInput) 被静默 return -> 表现就是 "[wss] CMD t=set_ptt authed=1" 有,
 // 但 [ptt] CMD / [ptt] TX 全无, HTTPS 按键电台无反应, 而 HTTP (const char*) 正常。
 static void ws_handle_text(mbedtls_ssl_context *ssl, const char *msg) {
-    StaticJsonDocument<512> doc;
-    if (deserializeJson(doc, msg)) return;
+    // [WebRTC] answer SDP 约 603~632 字节, JSON 包装后 ~700B, 512 装不下会
+    // deserializeJson 返回 NoMemory 而静默丢弃 -> esp_peer 永远收不到 answer。
+    // 加大到 1024 覆盖 SDP; 静态分配在 conn 任务栈(12288)内, +512B 安全。
+    StaticJsonDocument<1024> doc;
+    if (deserializeJson(doc, msg)) {
+        Serial.println("[wss] JSON 解析失败(超长? SDP 需 doc>=1024)");
+        return;
+    }
     const char *t = doc["t"];
 
     static const char PONG[] = "{\"t\":\"pong\"}";
@@ -314,7 +325,36 @@ static void ws_handle_text(mbedtls_ssl_context *ssl, const char *msg) {
         ws_send_frame(ssl, 0x1, (const uint8_t *)REQAUTH, strlen(REQAUTH));
         return;
     }
+    // v1.89 诊断回传: WebUI 把 RX/TX 诊断行经本 WSS 送来, 直接打串口。
+    // 独立消息类型, 不进 webrtc_bridge_on_signal, 不影响 ICE/DTLS/音频链路。
+    if (t && strcmp(t, "wr_diag") == 0) {
+        const char *v = doc["v"] | "";
+        Serial.printf("[wrdiag] %s\n", v);
+        return;
+    }
+
     Serial.printf("[wss] CMD t=%s authed=%d\n", t ? t : "(null)", (int)s_ws.authed);
+
+#ifdef UVK5_WEBRTC
+    // [WebRTC 信令并入 WSS] 浏览器把 offer/answer/candidate/hello/bye 作为
+    // {"t":"wr_signal","type":...,"sdp"/"candidate":...} 从这条 WSS 长连接送来。
+    // 设备强制单 TLS 连接, 信令若走 HTTPS 短连接会踢掉本 WSS(实测按键/屏幕丢失根因)。
+    // 这里直接把 payload 转交通道无关的 webrtc_bridge_on_signal(), esp_peer 与音频栈不动。
+    if (t && strcmp(t, "wr_signal") == 0) {
+        const char *type = doc["type"] | "";
+        if (strcmp(type, "answer") == 0 || strcmp(type, "offer") == 0) {
+            const char *sdp = doc["sdp"] | "";
+            webrtc_bridge_on_signal(type, sdp, strlen(sdp));
+        } else if (strcmp(type, "candidate") == 0) {
+            const char *cand = doc["candidate"] | "";
+            webrtc_bridge_on_signal(type, cand, strlen(cand));
+        } else if (strcmp(type, "hello") == 0 || strcmp(type, "bye") == 0) {
+            webrtc_bridge_on_signal(type, NULL, 0);
+        }
+        return;
+    }
+#endif
+
     app_on_ws_text(msg, TLS_WS_ID);
 }
 
@@ -350,6 +390,11 @@ static void ws_session(mbedtls_ssl_context *ssl) {
     s_ws_claiming = false;
     s_ws_last_tr = millis();
 
+#ifdef UVK5_WEBRTC
+    /* v1.84: 新 WSS 会话开始 -> 作废旧 agent 残留信令, 等本会话 hello 后再推送。 */
+    webrtc_bridge_on_ws_open();
+#endif
+
     static const char HELLO[] = "{\"t\":\"hello\",\"s\":\"uvk5\"}";
     ws_send_frame(ssl, 0x1, (const uint8_t *)HELLO, strlen(HELLO));
     Serial.printf("[wss] 会话开始 (seq=%u)\n", (unsigned)my_seq);
@@ -372,11 +417,39 @@ static void ws_session(mbedtls_ssl_context *ssl) {
             op   = s_ws.qop[s_ws.qh];
             s_ws.qh = (uint8_t)((s_ws.qh + 1) % WSQ_SLOTS);
             s_ws.qc--;
+            /* v1.85: 槽位内容在持锁期间拷到独立发送缓冲, 再释放锁去写 TLS。
+             * 旧实现释放锁后直接发环形槽指针: 音频 50 帧/秒并发入队时, 队列满
+             * 回绕会覆盖正在发送的槽位 —— 文本帧槽被二进制音频覆盖 -> 浏览器
+             * 报 "Could not decode a text frame as UTF-8" 并断开 WSS。 */
+            if (s_wstx && len <= WSQ_SLOT_SZ) memcpy(s_wstx, slot, len);
             xSemaphoreGive(s_ws.mux);
-            if (!ws_send_frame(ssl, op, slot, len)) { run = false; break; }
+            if (!s_wstx || len > WSQ_SLOT_SZ) continue;
+            if (!ws_send_frame(ssl, op, s_wstx, len)) { run = false; break; }
             lastAct = millis(); s_ws_last_tr = millis();
         }
         if (!run) break;
+
+#ifdef UVK5_WEBRTC
+        // [WebRTC 信令并入 WSS] 把 esp_peer 产生的 offer/candidate 从桥接队列
+        // 取出, 经本条 WSS 长连接推给浏览器(替代原 HTTPS GET 轮询)。
+        // 每轮取最多 8 条, 避免一次会话占满队列饿死音频/屏幕帧。
+        if (s_ws.authed && webrtc_bridge_sig_ready()) {
+            int wrGuard = 0;
+            char *wrMsg;
+            while (wrGuard++ < 8 && (wrMsg = webrtc_bridge_pull_msg()) != NULL) {
+                if (strlen(wrMsg) > WSQ_SLOT_SZ) {
+                    free(wrMsg);
+                    continue;   // 异常超长信令丢弃, 不塞爆 WSS 槽
+                }
+                // tls_ws_send_text_all 返回 void: 内部 ws_enqueue 失败(队列满/会话失效)
+                // 时静默丢弃。若会话已失效则停止本轮取队列, 避免空转。
+                bool okBefore = s_ws.active && s_ws.authed;
+                tls_ws_send_text_all(wrMsg);
+                free(wrMsg);
+                if (!okBefore || !s_ws.active) break;
+            }
+        }
+#endif
 
         // ---- 入站 ----
         int n = mbedtls_ssl_read(ssl, fb + fl, WS_FB_SZ - fl);
@@ -641,6 +714,10 @@ conn();
 static void reboot_task(void *) { vTaskDelay(pdMS_TO_TICKS(1500)); ESP.restart(); }
 
 // 路由 (镜像 web_server.cpp 的接口面)
+// [WebRTC] 信令已全部并入 WSS 长连接(ws_handle_text / ws_session), 旧 HTTPS
+// 短连接信令路由 /webrtc/signal 与 /webrtc/signal/post 已删除 —— 短连接会占用
+// 第 3 条 TLS 连接踢掉 WSS 控制面(按键/屏幕丢失根因), 且前端早已不再调用。
+
 static void route_http(mbedtls_ssl_context *ssl, const char *method,
                        const char *path, const char *body, size_t blen) {
     if (strcmp(method, "GET") == 0) {
@@ -1286,13 +1363,14 @@ void https_ws_pool_init() {
     // S3: WS 缓冲放 PSRAM, 内部 RAM 全留给 mbedTLS; 无需静态栈/保留区
     if (!s_wsq) {
         s_wsq = (uint8_t *)ps_malloc(WSQ_SLOTS * WSQ_SLOT_SZ);
+        s_wstx = (uint8_t *)ps_malloc(WSQ_SLOT_SZ);
         s_wfb = (uint8_t *)ps_malloc(WS_FB_SZ);
         s_wfs = (uint8_t *)ps_malloc(WS_FS_SZ);
         Serial.printf("[https] S3 WS 缓冲池(PSRAM): %s\n",
-                      (s_wsq && s_wfb && s_wfs) ? "ok" : "FAIL");
-        if (!s_wsq || !s_wfb || !s_wfs) {
-            free(s_wsq); free(s_wfb); free(s_wfs);
-            s_wsq = s_wfb = s_wfs = nullptr;
+                      (s_wsq && s_wstx && s_wfb && s_wfs) ? "ok" : "FAIL");
+        if (!s_wsq || !s_wstx || !s_wfb || !s_wfs) {
+            free(s_wsq); free(s_wstx); free(s_wfb); free(s_wfs);
+            s_wsq = s_wstx = s_wfb = s_wfs = nullptr;
         }
     }
     return;
@@ -1314,12 +1392,13 @@ void https_ws_pool_init() {
 static void https_ws_buffers_init() {
     if (s_wsq) return;                        // 幂等
     s_wsq = (uint8_t *)malloc(WSQ_SLOTS * WSQ_SLOT_SZ);
+    s_wstx = (uint8_t *)malloc(WSQ_SLOT_SZ);
     s_wfb = (uint8_t *)malloc(WS_FB_SZ);
     s_wfs = (uint8_t *)malloc(WS_FS_SZ);
-    if (!s_wsq || !s_wfb || !s_wfs) {
+    if (!s_wsq || !s_wstx || !s_wfb || !s_wfs) {
         Serial.println("[https] WS 缓冲预分配失败 (WSS 将不可用)");
-        free(s_wsq); free(s_wfb); free(s_wfs);
-        s_wsq = s_wfb = s_wfs = nullptr;
+        free(s_wsq); free(s_wstx); free(s_wfb); free(s_wfs);
+        s_wsq = s_wstx = s_wfb = s_wfs = nullptr;
         return;
     }
     Serial.printf("[https] WS 缓冲池预分配 ok (%u 字节, heap=%u)\n",
@@ -1332,8 +1411,8 @@ static void https_ws_buffers_init() {
 static void https_spawn_prep() {
     if (s_ws.active || s_ws.qbuf) return;     // 理论上 s_active==0 时必无会话
     if (s_wsq) {
-        free(s_wsq); free(s_wfb); free(s_wfs);
-        s_wsq = s_wfb = s_wfs = nullptr;
+        free(s_wsq); free(s_wstx); free(s_wfb); free(s_wfs);
+        s_wsq = s_wstx = s_wfb = s_wfs = nullptr;
         Serial.printf("[https] spawn预备: 池已归还 (堆=%u, 最大块=%u)\n", ESP.getFreeHeap(),
                       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     }

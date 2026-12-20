@@ -13,11 +13,10 @@ radio_state_t radio_state;
 // 【RX 链路】原始音频直通 (已移除 SpeexDSP)
 // 实测: Speex NS 把语音压到 63% 且偶发 11.8 倍瞬态尖峰 = "忽大忽小 + 刺耳沙沙"。
 // 对讲机语音已被电台压限、电平稳定, 采集层做了隔直+DC检测+低通, 无需第二套降噪。
-// 增益 + 分段软压缩: 运行时用 set_rxgain 调, 范围 1~200, 编译默认 8。
-// [v1.67] 接线修好后底噪已很低, 软件AGC的"抬弱信号/压噪声"作用不再需要, 反而引入
-//   pumping/忽大忽小/底噪放大 (实测同信号 AGC开 信噪比8.1dB, 关AGC+g8 为12.1dB)。
-//   故默认关AGC (见 _agc_enabled), 用固定线性增益 8x; 极弱信号可运行时 set_rxgain 调大,
-//   需要时仍可 set_agc on:1 开回, 完全可回退。
+// 增益 + 分段软压缩: 运行时用 set_rxgain 调, 范围 0~2.0, v1.113 编译默认 0.8。
+// [v1.110] ES8388 LINE IN 模拟 PGA 已抬到 +24dB(约16x), 模拟前端增益充足, 数字后级
+//   只需 0~2x 细调; 软件AGC的"抬弱信号/压噪声"作用不再需要, 反而引入 pumping/底噪放大,
+//   故默认关AGC (见 _agc_enabled)。需要时仍可 set_agc on:1 开回, 完全可回退。
 // 【v1.48 换掉 tanh】tanh 从 x≈PEAK 起就急剧饱和, 强信号(x>2PEAK)几乎恒等于 PEAK
 //   -> 波形被压成平顶方波 -> 谐波失真 = 用户听到的"电子音/金属音"。
 // 新方案(双曲线软膝盖, 分段):
@@ -28,7 +27,10 @@ radio_state_t radio_state;
 //   实测: 原始200→100%线性; 5432→25714(平滑压顶, 非方波); 全范围输出<PEAK 不溢出。
 // 依据开源通行做法(WebRTC 阈值限幅/嵌云网阈值式软限幅/ sndkit Padé 有理式 tanh):
 // 门限以下严格线性、只对超出部分渐进压缩; 此处用双曲线有理式实现, 无超越函数开销。
-static float _rx_post_gain = 8.0f;   // v1.67: 15→8, 接线修好后噪声低, 固定增益8x足够且不过响
+// v1.110 起: ES8388 PGA 固定 +24dB(约16x) 在模拟域抬足信号, 数字后级只需 0~2x 细调。
+// v1.113: 默认 0.8x (实测 0.5x 输出偏小、2.0x 偏响, 0.8x 接近用户实测满意的直出响度)。
+// WebUI/APK 滑块 0~2 步进0.1, 运行时 set_rxgain 微调, 重启恢复此默认。
+static float _rx_post_gain = 0.8f;
 #define RX_SOFT_PEAK  30000.0f   // 压缩渐近峰值 (v1.64: 随线性区上调, 仍留 int16 余量)
 #define RX_LINEAR_L   16000.0f   // v1.64 从8000上调: target=10000 留足线性余量, 正常语音不进压缩区(还原度)
 #define RX_SOFT_D     (RX_SOFT_PEAK - RX_LINEAR_L)   // = 20000, 压缩曲线平滑因子
@@ -116,6 +118,18 @@ static void on_rx_audio(const int16_t *pcm, size_t n) {
     for (size_t i = 0; i < m; i++) { float v = (float)pcm[i]; sum2 += v * v; }
     float rms = sqrtf(sum2 / (float)m);
 
+    // 【v1.110】直出对照验证完毕: 恢复后级固定增益(WebUI set_rxgain 重新生效) + 软限幅;
+    // AGC 代码保留可用(set_agc on:1), 默认仍关(固定增益+PGA 已稳定, AGC 会降信噪比)。
+    static const bool RX_DIRECT_OUT = false;
+    if (RX_DIRECT_OUT) {
+        for (size_t i = 0; i < m; i++) _rx_pcm[i] = pcm[i];
+        static uint32_t rx_direct_dbg_ms = 0;
+        if (millis() - rx_direct_dbg_ms >= 1000) {
+            rx_direct_dbg_ms = millis();
+            Serial.printf("[rxgain] DIRECT in=%ld out=%ld g=1.00 (bypass gain/agc/limiter)\n",
+                          (long)imax, (long)imax);
+        }
+    } else {
     if (_agc_enabled) {
         // 1) 自适应噪声底: 慢升快降 (安静时跟随, 有声时不被抬高)
         // v1.66 死锁修复: 原逻辑"慢升"会让持续强信号把 nf 一路抬到信号电平
@@ -187,16 +201,35 @@ static void on_rx_audio(const int16_t *pcm, size_t n) {
         Serial.printf("[rxgain] in=%ld out=%ld g=%.2f vg=%.2f nf=%.0f agc=%d\n",
                       (long)imax, (long)omax, gain_now, _agc_voice_gate, _agc_noise_floor, _agc_enabled ? 1 : 0);
     }
+    }  // end else (!RX_DIRECT_OUT)
 
     // 录音 (自动触发在 recorder 内部处理)
     recorder.feed(pcm, n);
 
     // 入队交由低优先级任务发送 (不在此处碰网络)
-    if (_ws_audio_q) {
-        _rx_frame[0] = 0x01;
+    // [v1.107] RX 音频选路: WebRTC 连上后只走 WebRTC, 停灌 WSS 音频队列。
+    // 依据: 本回调每 20ms 把同一份 PCM 同时送 WSS(_ws_audio_q) 与 WebRTC;
+    // WebRTC 连上后 WSS 那路 50 帧/秒仍在灌 4 槽队列(https_server WSQ_SLOTS=4),
+    // 挤占屏帧/按键回执/WebRTC 信令, 队列满丢最旧 -> 点阵/操作滞后。
+    // 停灌后: 消除背压源, WSS 音频优先级不再压过 WebRTC; 断链自动回退 WSS 双保险。
+    if (_ws_audio_q && !webrtc_app_connected()) {
+        // [v1.68 抗抖动] RX 帧头带 6-bit 循环序号: 0x80 | (seq & 0x3F)。
+        // 帧长仍 1+320=321B, PCM 负载位置不变。用途:
+        //   1) 接收端靠序号跳变识别"固件发送队列满丢帧"(WSS/TCP 不重传, 纯靠到达间隔测不出);
+        //   2) 帧头最高位置 1 作新格式标志 —— 旧客户端判 data[0]!=0x01 会丢弃该帧=静音,
+        //      安全降级, 绝不会把序号字节当 PCM 播出爆音。新客户端(网页/APK v1.7)按 0x80 解析。
+        // 序号低 6 位 0..63 循环, 20ms/帧 => 1.28s 回绕, 足以覆盖抖动检测窗口(<500ms)。
+        static uint8_t _rx_seq = 0;
+        _rx_frame[0] = (uint8_t)(0x80 | (_rx_seq & 0x3F));
+        _rx_seq++;
         memcpy(_rx_frame + 1, _rx_pcm, AUDIO_FRAME_BYTES);   // 320B PCM (160×int16 LE)
         xQueueSend(_ws_audio_q, _rx_frame, 0);   // 队列满直接丢帧
     }
+#ifdef UVK5_WEBRTC
+    // v1.85: WebRTC 发送与 WSS 完全同一份 AGC+限幅后的 _rx_pcm。
+    // 旧实现走 audioIO 的 _rx_cb2 拿未 AGC 的原始 pcm, 声音极小且被前端探针误判静音。
+    webrtc_app_on_rx_pcm(_rx_pcm, m);
+#endif
 }
 
 // WS 侧请求"立刻读一次 VFO"。不能在 WS(=async_tcp) 任务里做阻塞式串口读取
@@ -318,21 +351,48 @@ static bool read_and_publish_vfo() {
 // 绝不周期性发 EEPROM 读 (0x051B/0x0514) —— 后者会让固件进入 6 秒
 // "串口配置中" 状态, 期间 PTT (物理与模拟) 一律被忽略/强制松开,
 // 是此前"网页/本机按 PTT 均无发射"的根因。
-static void broadcast_lcd() {
+// v1.104 屏帧协议: 二进制帧替代原 base64 JSON。
+//   帧头: [0]=0x03(LCD 标识, 与 RX 音频 0x80/0x01 区分) [1]=seq(低8位)
+//         [2]=行掩码 bit0..7 = 第 line 行(128B)是否变化
+//   载荷: 按行号顺序拼接变化行, 每行 128B; 无变化行不发。
+// 效果: 静态画面 0 字节; 典型按键只变 1~2 行 → 3+128~256B (原 1368B JSON)。
+// 兼容: 前端 handleLcdBin 收二进制; 旧 'lcd' 文本帧保留为降级路径。
+static void broadcast_lcd(bool force_full = false) {
     static uint8_t raw[8 * 128];
-    // 注意: b64/msg 放 static —— 1500+1600 字节若上栈会逼近 status 任务的 4096 上限
-    static char b64[1500];
-    static char msg[1600];
+    static uint8_t prev[8 * 128];
+    static uint8_t frame[3 + 8 * 128];
+    static bool prev_valid = false;
     if (!ws_has_clients()) return;   // 无人观看, 不占 WiFi 带宽
     if (radio.screen_snapshot(raw, sizeof(raw)) == 0) return;
-    size_t olen = 0;
-    if (mbedtls_base64_encode((unsigned char *)b64, sizeof(b64) - 1, &olen,
-                              raw, sizeof(raw)) != 0)
-        return;
-    b64[olen] = 0;
-    snprintf(msg, sizeof(msg), "{\"t\":\"lcd\",\"seq\":%lu,\"b64\":\"%s\"}",
-             (unsigned long)radio.screen_seq(), b64);
-    ws_send_text_all(msg);
+
+    uint8_t mask = 0;
+    // v1.106: force_full 时跳过差量比较, 强制 mask=0xFF 全量发基线。
+    // 根因: 新页面/刷新后前端 lcdBuf 清零、lcdShown=false, 但设备端 prev_valid
+    // 仍为 true; 若画面恰好没变(mask==0)就 return, 新前端永远收不到首帧 ->
+    // 一直卡在"正在读取电台屏幕"。全量抓屏路径(want_full)必须发完整基线,
+    // 不能依赖 prev 差量。force_full 同时刷新 prev, 保持两端基线一致。
+    if (!prev_valid || force_full) {
+        mask = 0xFF;                 // 首帧/强制全量: 前端才有完整基线
+    } else {
+        for (int line = 0; line < 8; line++) {
+            if (memcmp(raw + line * 128, prev + line * 128, 128) != 0)
+                mask |= (uint8_t)(1 << line);
+        }
+        if (mask == 0) return;       // 画面未变: 0 字节, 前端零重绘
+    }
+
+    frame[0] = 0x03;
+    frame[1] = (uint8_t)radio.screen_seq();
+    frame[2] = mask;
+    size_t len = 3;
+    for (int line = 0; line < 8; line++) {
+        if (!(mask & (1 << line))) continue;
+        memcpy(frame + len, raw + line * 128, 128);
+        len += 128;
+    }
+    ws_send_bin_all(frame, len);
+    memcpy(prev, raw, sizeof(raw));
+    prev_valid = true;
 }
 
 // TX 音频帧诊断: PTT 开着却收不到网页语音帧 → 浏览器麦克风未启动/未授权
@@ -381,30 +441,34 @@ static void screen_task(void *) {
             uint32_t now = millis();
             bool want_full = _pending_screen_full || !baseline_done ||
                              (now - last_full > 20000);
-            // 事件触发需延迟 ≥200ms (等电台渲染); 周期兜底每 1s
+            // [v1.107] 事件等待 60→180ms。根因: request_screen_after_event() 在按键
+            // 入队瞬间记时, 但 key_task 定速事务要 KEY_HOLD_MS(70)+gSimulateKey(60)
+            // +电台渲染 ≈130~180ms, 60ms 就抓屏抓到的是旧画面, _pending 被清后只能
+            // 等 1s 兜底 -> 整体滞后。180ms 一次抓到渲染后的新画面, 反而更快更准。
+            // 周期兜底仍每 1s, 防差量帧丢失后画面卡住。
             bool event_ready = _pending_screen_delta &&
-                               (now - _screen_event_ms >= 200);
+                               (now - _screen_event_ms >= 180);
             bool want_delta = event_ready || (now - last_delta > 1000);
             if (want_full) {
                 _pending_screen_full = false;
                 if (radio.grab_screen(false)) {   // false = 全量帧
-                    broadcast_lcd();
+                    broadcast_lcd(true);          // v1.106: 全量抓屏必须发完整基线
                     last_full = now;
                     last_delta = now;
                     baseline_done = true;
                     _pending_screen_delta = false;   // 基线已含全部内容
                 }
-                vTaskDelay(pdMS_TO_TICKS(80));
+                vTaskDelay(pdMS_TO_TICKS(40));   // v1.69: 80→40ms
             } else if (want_delta) {
                 _pending_screen_delta = false;
                 if (radio.grab_screen(true)) {    // true = 增量帧 (只发变化列)
                     broadcast_lcd();
                     last_delta = now;
                 }
-                vTaskDelay(pdMS_TO_TICKS(80));
+                vTaskDelay(pdMS_TO_TICKS(40));   // v1.69: 80→40ms
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(60));
+        vTaskDelay(pdMS_TO_TICKS(40));   // v1.69: 60→40ms, 轮询更跟手
     }
 }
 
@@ -593,6 +657,7 @@ void app_broadcast_state() {
     doc["rec_auto"] = recorder.is_auto();
     doc["store"] = recorder.available();   // 是否有存储 (SD), 供前端禁用录音控件
     doc["netmode"] = wifiPortal.mode_desc();  // 网络模式, 前端据此显示 net-info (省掉一条 HTTP 连接)
+    doc["rxgain"] = _rx_post_gain;  // v1.113: APK 连接后据此回填增益滑块, 不再下发覆盖 WebUI 的设置
     // VFO 状态 (经典固件只读)
     doc["freq_a"] = radio_state.freq_a;
     doc["freq_b"] = radio_state.freq_b;
@@ -638,16 +703,17 @@ void app_on_ws_text(const char *json, uint32_t client_id) {
     const char *t = doc["t"];
     if (!t) return;
 
-    // RX 输出增益运行时可调(避免反复烧录): {"t":"set_rxgain","g":100.0}, 范围 1~200
-    // AGC 开启时 g 同时映射目标响度: target = g * 467 (滑块15 -> 目标7005, 低于限幅拐点8000)。
+    // RX 输出增益运行时可调(避免反复烧录): {"t":"set_rxgain","g":1.5}, 范围 0~2.0
+    // 【v1.111】PGA 已固定 +24dB, 模拟前端增益充足, 后级只需 0~2x 微调(0=静音, 2=最大)。
+    // AGC 开启时 g 同时映射目标响度: target = g * 5000 (g=2 -> 10000, 低于线性上限16000)。
     if (strcmp(t, "set_rxgain") == 0) {
-        float g = doc["g"] | 100.0f;
-        if (g < 1.0f) g = 1.0f;
-        if (g > 200.0f) g = 200.0f;
+        float g = doc["g"] | 0.8f;
+        if (g < 0.0f) g = 0.0f;
+        if (g > 2.0f) g = 2.0f;
         _rx_post_gain = g;
-        _agc_target = g * 667.0f;   // v1.64: 滑块15 -> target≈10000 (原467对应7000)
+        _agc_target = g * 5000.0f;  // g=2.0 -> target≈10000 (默认0.8 -> 4000)
         _agc_init = false;          // 目标变了, 允许重新收敛
-        Serial.printf("[rxgain] %.1f target=%.0f\n", _rx_post_gain, _agc_target);
+        Serial.printf("[rxgain] %.2f target=%.0f\n", _rx_post_gain, _agc_target);
         return;
     }
 
@@ -938,6 +1004,12 @@ void app_on_ws_text(const char *json, uint32_t client_id) {
         String s = String("{\"t\":\"recording_list\",\"files\":") + recorder.list_files() + "}";
         ws_send_text_all(s.c_str());
     }
+}
+
+// [WebRTC] TX 音频帧到达时刷新 PTT 看门狗时间戳 (与 WSS 路径同源)。
+// 只更新时间戳, 不碰音频数据; 非发射态由主循环每轮填 now, 看门狗不跑。
+void app_note_tx_frame() {
+    _last_tx_frame_ms = millis();
 }
 
 void app_on_ws_bin(const uint8_t *data, size_t len) {
