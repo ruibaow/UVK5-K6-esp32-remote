@@ -65,10 +65,10 @@
 <body>
 <header>
   <h1>硬件接线图文指南</h1>
-  <p>ESP32-S3 N16R8 + ES8388 音频模块 + UV-K5 / K6 / K1（需刷 CAT 固件）· 适用固件 v1.66</p>
+  <p>ESP32-S3 N16R8 + ES8388 音频模块 + UV-K5 / K6 / K1（需刷 CAT 固件）· 适用固件 v1.113</p>
   <div class="badges">
     <span class="badge">免拆机 · K 头接线</span>
-    <span class="badge">四组线：CAT / I2S / PTT / 共地</span>
+    <span class="badge">四组线：CAT（含 PTT）/ I2S / 模拟音频 / 共地</span>
     <span class="badge">引脚以 platformio.ini 为准</span>
   </div>
 </header>
@@ -88,7 +88,7 @@
     <rect x="330" y="18" width="240" height="118" rx="14" fill="#e8f1f8" stroke="#163658" stroke-width="2"/>
     <text x="450" y="46" text-anchor="middle" font-size="17" font-weight="700" fill="#163658">ESP32-S3 N16R8</text>
     <text x="450" y="68" text-anchor="middle" font-size="12" fill="#475569">大脑 · CAT 主叫方 · HTTPS WebUI</text>
-    <text x="450" y="92" text-anchor="middle" font-size="12" fill="#334155">GPIO4/5 = CAT 串口　GPIO15 = PTT</text>
+    <text x="450" y="92" text-anchor="middle" font-size="12" fill="#334155">GPIO4/5 = CAT 串口　PTT 走 CAT 命令</text>
     <text x="450" y="114" text-anchor="middle" font-size="12" fill="#334155">GPIO12/11/9/10/46 = I2S　14/13 = I2C</text>
 
     <rect x="30" y="318" width="280" height="150" rx="14" fill="#eef7f9" stroke="#0d8a9e" stroke-width="2"/>
@@ -102,7 +102,7 @@
     <text x="730" y="346" text-anchor="middle" font-size="17" font-weight="700" fill="#046c4e">UV-K5 / K6 / K1 电台</text>
     <text x="730" y="368" text-anchor="middle" font-size="12" fill="#475569">被控对象 · 必须刷 CAT/DOCK 固件</text>
     <text x="730" y="392" text-anchor="middle" font-size="12" fill="#334155">2.5mm：AF 音频 / TXD / GND</text>
-    <text x="730" y="414" text-anchor="middle" font-size="12" fill="#334155">3.5mm：MIC / RXD+PTT</text>
+    <text x="730" y="414" text-anchor="middle" font-size="12" fill="#334155">3.5mm：MIC / RXD</text>
     <text x="730" y="440" text-anchor="middle" font-size="12" fill="#334155">K 头引出，免拆机</text>
 
     <!-- ESP32 <-> ES8388 -->
@@ -123,10 +123,7 @@
     <text x="666" y="224" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">CAT 串口</text>
     <text x="666" y="242" text-anchor="middle" font-size="11" fill="#475569">GPIO4←TXD　GPIO5→RXD</text>
 
-    <path d="M548 136 C660 175 780 240 810 316" fill="none" stroke="#e11d48" stroke-width="2.5" stroke-dasharray="7 4" marker-end="url(#ar)"/>
-    <rect x="742" y="264" width="148" height="40" rx="8" fill="#fff" stroke="#e11d48"/>
-    <text x="816" y="280" text-anchor="middle" font-size="12" font-weight="700" fill="#e11d48">PTT 触发</text>
-    <text x="816" y="296" text-anchor="middle" font-size="11" fill="#475569">GPIO15 → 1kΩ → PTT</text>
+    <!-- PTT 走 CAT 串口命令 0x0801，不接任何物理线 -->
 
     <!-- ES8388 <-> 电台 音频 -->
     <path d="M310 470 C400 492 560 492 640 470" fill="none" stroke="#ea580c" stroke-width="2.5" marker-end="url(#ar)"/>
@@ -138,7 +135,7 @@
     <span><i style="background:#7c3aed"></i>I2C 控制</span>
     <span><i style="background:#0891b2"></i>I2S 音频</span>
     <span><i style="background:#059669"></i>CAT 串口</span>
-    <span><i style="background:#e11d48"></i>PTT（低电平触发）</span>
+    <span><i style="background:#e11d48"></i>PTT（CAT 命令，不接线）</span>
     <span><i style="background:#ea580c"></i>模拟音频</span>
   </div>
   <div class="note">三者的 <b>GND 必须全部连通</b>（S3 GND + ES8388 GND + 电台 GND）。没共地会出现串口乱码、音频无声。</div>
@@ -207,17 +204,17 @@
   <rect x="40" y="436" width="840" height="60" rx="10" fill="#f0fdf4" stroke="#bbf7d0"/>
   <rect x="52" y="446" width="158" height="40" rx="8" fill="#dcfce7" stroke="#059669"/>
   <text x="131" y="472" text-anchor="middle" font-size="13.5" font-weight="700" fill="#047857">3.5mm · 底套 Sleeve</text>
-  <text x="226" y="464" font-size="14" font-weight="600" fill="#1e293b">电台 RXD，兼作 PTT</text>
-  <text x="226" y="484" font-size="12" fill="#64748b">一个触点干两件事</text>
+  <text x="226" y="464" font-size="14" font-weight="600" fill="#1e293b">电台 RXD</text>
+  <text x="226" y="484" font-size="12" fill="#64748b">PTT 走 CAT，不接这一脚</text>
   <text x="478" y="474" text-anchor="middle" font-size="20" fill="#94a3b8">→</text>
-  <text x="500" y="464" font-size="13" font-weight="700" fill="#047857">S3 GPIO5（1kΩ）；GPIO15（1kΩ）同节点</text>
-  <text x="500" y="484" font-size="12" fill="#475569">PTT 低电平发射、高阻释放</text>
+  <text x="500" y="464" font-size="13" font-weight="700" fill="#047857">S3 GPIO5（1kΩ）</text>
+  <text x="500" y="484" font-size="12" fill="#475569">PTT 由 CAT 命令控制，不接线</text>
 
   <!-- 红线 -->
   <rect x="40" y="520" width="840" height="96" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
   <text x="62" y="548" font-size="15" font-weight="700" fill="#b91c1c">⚠ 三条接线红线</text>
   <text x="62" y="574" font-size="13" fill="#7f1d1d">① 3.5mm 尖端 +V 与电台 BAT+（约 7.4V）绝不接 ESP32 / CODEC —— GPIO 只耐 3.3V。</text>
-  <text x="62" y="596" font-size="13" fill="#7f1d1d">② PTT 那根线不能直接接 GND（等于一直发射）；必须由 GPIO15 经 1kΩ 控制。</text>
+  <text x="62" y="596" font-size="13" fill="#7f1d1d">② PTT 走串口 CAT 命令，不需要外接 PTT 线；3.5mm 底套只接 RXD。</text>
   <text x="62" y="616" font-size="13" fill="#7f1d1d">③ 所有焊接 / 插拔都在电台与 ESP32 断电状态下进行。</text>
 </svg>
 </div>
@@ -250,10 +247,10 @@
     对应源码 <code>audio_io_s3.cpp</code> 中的 <code>.dout = ES8389_DOUT(10)</code>、<code>.din = ES8389_DIN(46)</code>。
   </div>
 
-  <h3 style="color:var(--navy);font-size:16px;margin:18px 0 4px">③ PTT 与恢复键</h3>
+  <h3 style="color:var(--navy);font-size:16px;margin:18px 0 4px">③ 恢复键（PTT 走 CAT，无需接线）</h3>
   <table>
     <tr><th>ESP32-S3</th><th>功能</th><th>接法</th></tr>
-    <tr><td><b>GPIO15</b></td><td>PTT</td><td>经 1kΩ → K 头 PTT 线（低电平发射、高阻释放，<b>不需要三极管</b>）</td></tr>
+    <tr><td><b>PTT</b></td><td>串口 CAT 命令 <code>0x0801</code></td><td><b>不需要外接任何引脚</b></td></tr>
     <tr><td><b>GPIO0</b></td><td>BOOT 键</td><td>板载；长按 5 秒清 WiFi 配置</td></tr>
   </table>
 </div>
@@ -342,7 +339,7 @@
   <ol class="steps">
     <li><b>先接串口三根线：</b>GND + GPIO4 + GPIO5。上电看串口日志是否出现 <code>[radio] 固件: 经典 DOCK...</code>，确认电台识别成功。</li>
     <li><b>再接 ES8388：</b>I2C（14/13）+ I2S（12/11/9/10/46）+ 5V/GND + PEN=GPIO3。开机串口应打印 <code>chip id=0x83 0x89</code>，表示 codec 识别成功。</li>
-    <li><b>最后接 PTT 和音频：</b>GPIO15→1kΩ→PTT；AF 经 1µF 隔直进 LIN2/RIN2（<b>RX 若加隔离变压器，按第 4 节接法串在 1µF 之后</b>）；LOUT2/ROUT2 经 1µF 隔直进 MIC（TX 一路不用加隔离器）。</li>
+    <li><b>最后接音频：</b>AF 经 1µF 隔直进 LIN2/RIN2（<b>RX 若加隔离变压器，按第 4 节接法串在 1µF 之后</b>）；LOUT2/ROUT2 经 1µF 隔直进 MIC（TX 一路不用加隔离器）。</li>
     <li><b>整机验证：</b>进 WebUI 调 RX 增益滑块、按 PTT 实测双向语音，看屏幕镜像是否正常刷新。</li>
   </ol>
 </div>
@@ -355,13 +352,13 @@
     <tr><td>识别不到 ES8388</td><td>I2C 接线错、模块 VCC 没接 5V、SDA/SCL 接反</td></tr>
     <tr><td>听不到电台声音</td><td>隔直电容没接、ES8388 LIN2/RIN2 接错、RX 增益太低、<b>I2S DIN/DOUT 交叉接反（见第 3 节提示）</b></td></tr>
     <tr><td>说话电台不出声</td><td>MIC 隔直电容没接、3.5mm 中环接错、功放 PEN 未使能</td></tr>
-    <tr><td>按 PTT 不发射</td><td>PTT 走串口 CAT 命令，需电台固件为 DOCK；检查 GPIO15→1kΩ 接线</td></tr>
+    <tr><td>按 PTT 不发射</td><td>PTT 走串口 CAT 命令 <code>0x0801</code>，需电台固件为经典 DOCK</td></tr>
     <tr><td>串口乱码 / 无响应</td><td>部分 UV-K5 批次是单线半双工串口，可把 GPIO5 从 3.5mm 底套改接 2.5mm 中环（与 GPIO4 同节点），固件两种都支持</td></tr>
   </table>
 </div>
 
 <footer>
-  UV-K5/K6/K1 远程控制器 · 硬件接线图文指南 · 适用固件 v1.66<br>
+  UV-K5/K6/K1 远程控制器 · 硬件接线图文指南 · 适用固件 v1.113<br>
   引脚依据：<code>firmware_source/platformio.ini</code> 与 <code>firmware_source/src/audio_io_s3.cpp</code> · 文字版见 <code>接线指南.md</code>
 </footer>
 

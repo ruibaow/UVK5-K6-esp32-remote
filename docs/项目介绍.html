@@ -90,7 +90,7 @@
   <h1>UV-K5 远程控制器</h1>
   <div class="sub">用一块 ESP32-S3 + 一块 ES8388，把泉盛 UV-K5 / K6 对讲机变成可用手机或浏览器远程操作的网络电台——调频、按 PTT 发射、实时双向语音、电台屏幕镜像。ESP32 独立运行，不需要电脑常开。</div>
   <div class="badges">
-    <span class="badge">v1.57-DOT90 · 实机验证版</span>
+    <span class="badge">v1.113 · 实机验证版</span>
     <span class="badge">局域网 HTTPS + WSS</span>
     <span class="badge">免拆机 K 头接线</span>
     <span class="badge">两端固件齐全 · 可复现</span>
@@ -177,12 +177,12 @@
     <div class="feat">
       <div class="ico" style="background:#eff6ff;color:#2563eb">◀</div>
       <div class="t">RX · 听电台</div>
-      <div class="d">电台 AF → 1µF 隔直 → ES8388 LIN2/RIN2 → I2S → S3 增益 → 16bit PCM → WSS → 浏览器 WebAudio 播放。增益 WebUI 滑块 1~50 可调（默认 20）。</div>
+      <div class="d">电台 AF → 1µF 隔直 → ES8388 LIN2/RIN2 → I2S → S3 增益 → 16bit PCM → WSS → 浏览器 WebAudio 播放。增益 WebUI 滑块 0~2 可调（默认 0.8）。</div>
     </div>
     <div class="feat">
       <div class="ico" style="background:#fff7ed;color:#ea580c">▶</div>
       <div class="t">TX · 对电台说话</div>
-      <div class="d">浏览器麦克风 → AudioWorklet 采集 → WSS → S3 → I2S → ES8388 DAC（LOUT2/ROUT2）→ 1µF 隔直 → K 头 MIC。PTT 由 GPIO15 经 1kΩ 触发。</div>
+      <div class="d">浏览器麦克风 → AudioWorklet 采集 → WSS → S3 → I2S → ES8388 DAC（LOUT2/ROUT2）→ 1µF 隔直 → K 头 MIC。PTT 由串口 CAT 命令触发，无需外接 PTT 线。</div>
     </div>
   </div>
   <div class="warn"><b>发射时屏幕不刷新是设计取舍，不是故障：</b>按 PTT 时固件刻意暂停抓屏，把串口让给发射 key 循环以保护 PTT 起发。所以物理屏上的发射横条不会出现在 WebUI 镜像里，松手后恢复。频率/信号等状态栏走结构化数据，照常更新。</div>
@@ -207,7 +207,7 @@
     <div class="fwbox a">
       <span class="tag">A · ESP32 侧</span>
       <h4>CAT 主叫方（发命令）</h4>
-      <div class="row"><b>固件：</b><code>01_固件/ESP32-ES8388-RADIO-v1.57-DOT90.bin</code></div>
+      <div class="row"><b>固件：</b><code>firmware/ESP32-ES8388-RADIO-v1.113-WebRTC-PGA24dB.bin</code></div>
       <div class="row"><b>烧到：</b>app 分区 <code>0x10000</code>（不碰 NVS/WiFi）</div>
       <div class="row"><b>职责：</b>WebUI、音频、发 0x0801 按键 / 0x0803 抓屏</div>
       <div class="row"><b>作者：</b>本发布包编译并实机烧录验证</div>
@@ -233,7 +233,7 @@
     <li><b>买物料：</b>ESP32-S3 N16R8 开发板 + ES8388（带 NS4150B）模块 + <b>UV-K5 / UV-K6 / UV-K1 任一对讲机（都能用，都要刷 CAT 固件）</b> + 2.5mm 三芯线和 3.5mm 三芯线各一根（尾部散线，自己按触点焊） + 电阻电容。详见 <code>04_参考资料/硬件物料清单.md</code> 与图文版 <code>硬件接线图文指南.html</code>。</li>
     <li><b>接线：</b>CAT 串口 + I2S 音频 + PTT + 共地四组线，照图文指南的引脚表接。</li>
     <li><b>给电台刷 CAT 固件：</b>自己到 K5Web（k5.vicicode.com）或 Dondji 官网网页刷入 <code>05_电台CAT固件/</code> 里的对应 bin（经典 UV-K5 刷 LOSEHU132H_DOCK.bin，K1/V3 刷 Dondji 注入版），刷前备份 EEPROM；发布包工具箱不刷电台。</li>
-    <li><b>给 ESP32 烧固件：</b>用 <code>01_固件/</code> 里的 v1.57 bin，烧到 app 分区 <code>0x10000</code>。</li>
+    <li><b>给 ESP32 烧固件：</b>用 <code>firmware/</code> 里的 v1.113 bin，烧到 app 分区 <code>0x10000</code>。</li>
     <li><b>配 WiFi 使用：</b>首次上电进 AP 热点 <code>UVK5-XXXXXX</code>（无密码）→ 浏览器 <code>http://192.168.4.1</code> 配 WiFi 与口令（默认 <code>uvk5admin</code>）→ 之后 <code>https://&lt;设备IP&gt;</code> 访问（证书告警点「高级→继续」）。</li>
   </ol>
 </div>
@@ -252,32 +252,24 @@
 <div class="card">
   <h2><span class="n">7</span>发布包里有什么</h2>
   <div class="tree">
-UVK5-ESP32-Remote-发布包/
-├── <span class="hl">项目介绍.html</span>              <span class="cm">← 本文件：图文总览</span>
-├── README.md                     <span class="cm">文字版总览与快速开始</span>
-├── <span class="hl">01_固件/</span>                   <span class="cm">ESP32 侧（4 个版本）</span>
-│   ├── ESP32-ES8388-RADIO-v1.57-DOT90.bin   <span class="cm">★ 推荐 · 实机验证</span>
-│   ├── ...v1.58-MACLOOK.bin        <span class="cm">可选配色，未实机验证</span>
-│   └── ...v1.56 / v1.55.bin        <span class="cm">历史版本</span>
-├── <span class="hl">02_源码工程/</span>              <span class="cm">完整 PlatformIO 工程（对齐 v1.57）</span>
-├── <span class="hl">03_证书与工具/</span>            <span class="cm">HTTPS 自签证书 + esptool 命令</span>
-├── <span class="hl">04_参考资料/</span>
-│   ├── <span class="hl">硬件接线图文指南.html</span>   <span class="cm">★ 图文版接线（SVG 接线图）</span>
-│   ├── 硬件物料清单.md / 接线指南.md / 烧录指南.md
-│   ├── 电台CAT固件与K5Web机型确认.md
-│   ├── 如何给固件加入CAT功能.md
-│   └── CAT代码逐行解析.md          <span class="cm">CAT 全部代码对照 + V3 自建路径</span>
-└── <span class="hl">05_电台CAT固件/</span>           <span class="cm">电台侧（实机在用）</span>
-    ├── LOSEHU132H_DOCK.bin         <span class="cm">★ 电台刷这个</span>
-    ├── build_dock.py / fw-pack.py  <span class="cm">CAT 注入编译脚本（可复现）</span>
-    ├── 电台原厂EEPROM备份_20261012.bin
-    └── 电台CAT固件说明.md
+UVK5-ESP32-Remote-发布包/06_GitHub开源包/
+├── README.md                     <span class="cm">★ 快速开始与接线总览</span>
+├── LICENSE / NOTICE.md            <span class="cm">许可与第三方声明</span>
+├── <span class="hl">firmware/</span>                 <span class="cm">ESP32 侧固件 v1.113（app 区）</span>
+│   └── ESP32-ES8388-RADIO-v1.113-WebRTC-PGA24dB.bin
+├── <span class="hl">apk/</span>                      <span class="cm">安卓客户端 v1.12</span>
+│   └── UVK5Remote-v1.12.apk
+├── <span class="hl">assets/</span>                   <span class="cm">接线示意图 SVG</span>
+├── <span class="hl">firmware_source/</span>          <span class="cm">完整 PlatformIO 源码</span>
+├── <span class="hl">radio_firmware/</span>           <span class="cm">电台侧 CAT 固件（LOSEHU / Dondji）</span>
+├── <span class="hl">docs/</span>                     <span class="cm">图文指南与原理文档</span>
+└── <span class="hl">third_party_licenses/</span>     <span class="cm">第三方许可证原文</span>
   </div>
   <div class="warn"><b>两点发布前提醒：</b>① HTTPS 证书是自签的，浏览器会告警，只保证局域网加密；公网可信访问需自行换 CA 证书。② <code>platformio.ini</code> 里 S3 平台路径是作者本机绝对路径，别人换机器编译需改成自己的 IDF5 平台路径。</div>
 </div>
 
 <footer>
-  UV-K5 远程控制器 · 项目介绍 · 对应固件 v1.57-DOT90<br>
+  UV-K5 远程控制器 · 项目介绍 · 对应固件 v1.113 / APK v1.12<br>
   事实依据：本发布包源码 / 脚本 + 联网核实的公开仓库（nicsure、losehu、armel、silenty4ng）
 </footer>
 

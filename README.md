@@ -1,199 +1,134 @@
-# UV-K5 ESP32 Remote Controller
+# UV-K5 ESP32 远程控制器
 
-> Designed by **BI4IXO**
+> 用一块 ESP32-S3 + 一块 ES8388，把泉盛 UV-K5 / K6 对讲机变成可用手机或浏览器远程操作的网络电台。
 
-用一块 **ESP32-S3** 开发板 + 一块 **ES8388 音频 CODEC**，把 **泉盛 UV-K5 / K6 / K1 / K10 Pro 对讲机**改造成可通过手机 / 浏览器远程操作的网络电台：远程调频、PTT 发射、实时双向语音、电台屏幕镜像。ESP32 独立运行，不需要电脑常开。
+**本次大更新：语音从 WSS 升级为 WebRTC/Opus 实时通话，并把 ES8388 模拟前端增益提到 +24dB，根治了对讲机声音发颤、电子音的问题。**
 
-> [!IMPORTANT]
-> **机型与刷机前提（务必先读）**：**UV-K5、UV-K6、UV-K1、UV-K10 Pro 都能用**，都支持本项目的完整远控功能。
-> 但有一个硬性前提——**电台侧必须先刷入带 CAT/DOCK 的固件**，原厂固件没有 CAT，ESP32 无法控制；同时 **ESP32 侧也要烧入本项目固件**。
-> 两台设备、两套固件，缺一不可。详见下方「给电台刷 CAT 固件」与「给 ESP32 烧录」。
-> K5/K6 与 K1 的 CAT 固件已实机/静态验证；**K10 Pro 的 TonTo CAT 注入版仅编译 + 静态验证，未实机验证**。
-
-本项目适合业余无线电（火腿）爱好者做远程电台 / 车内电台 / 山区中继的探索，请遵守当地无线电法规，使用合法呼号与频段。
+当前版本：固件 **v1.113**（`ESP32-ES8388-RADIO-v1.113-WebRTC-PGA24dB.bin`）、安卓客户端 **v1.12**（`apk/UVK5Remote-v1.12.apk`）。
 
 ---
 
-## 功能
+## 能做什么
 
-- 网页远程控制对讲机按键（数字键、F1/F2、菜单、上下、退出、扫描等）与 PTT 发射
-- 电台屏幕实时镜像到网页
-- 8 kHz 双向语音：浏览器麦克风 → ESP32 → 电台 MIC；电台音频 → ESP32 → 浏览器
-- HTTPS 访问 + 访问口令（默认 `uvk5admin`，首次配置可改）
-- Web Audio 播放，RX 固定增益 + 软限幅（默认 8×，AGC 默认关闭），WebUI 内可调接收增益 1~20
-- 一键配网（AP 热点 `UVK5-XXXXXX`），WiFi 配置保存在 NVS
-- 掉线重连、两级 PTT 模式（点动 / 自锁）、看门狗保护
+- 网页或 App 远程按键、PTT 发射、实时双向语音、电台屏幕镜像
+- 语音走 WebRTC/Opus（低延迟），WSS 只做信令与控制，断线自动回退
+- HTTPS + 访问口令（默认 `uvk5admin`）、一键配网、掉线自愈
 
-## 效果展示
-
-**浏览器 WebUI**（屏幕镜像 + 全键位 + PTT + 接收增益，手机实测）：
-
-<img src="assets/webui-preview.jpg" width="360" alt="WebUI 界面截图">
-
-**实物连接**（UV-K5 + ESP32-S3 + ES8388，尾部散线按触点焊接）：
-
-<img src="assets/hardware-setup.jpg" width="360" alt="实物接线照片">
-
-**运行演示视频**（点开观看，GitHub 会在文件页内播放）：
-
-[▶ 点击观看演示视频 demo.mp4](assets/demo.mp4)
-
-## 系统结构
-
-```
-[手机/浏览器] --HTTPS+WSS--> [ESP32-S3 + ES8388] --CAT串口(UART)--> [UV-K5/K6/K1/K10 Pro 电台]
-                                    |                                    |
-                                  I2S/LINE IN/OUT                  射频发射/接收
-                                    |                                    |
-                              麦克风 / 喇叭                         天线
-```
-
-- ESP32 通过 **CAT 串口** 发送 `0x0801` 按键、`0x0803` 抓屏等命令控制电台。
-- 电台必须刷入 **支持 DOCK/CAT 的固件**（见下文"电台侧固件"），原厂固件没有 CAT。
-- 音频：电台 SPK → ES8388 LINE IN → I2S → ESP32 → WSS → 浏览器；反向为浏览器 → ESP32 → ES8388 DAC → 电台 MIC。
+> **前提**：电台必须先刷带 CAT/DOCK 的固件（原厂没有 CAT，ESP32 控制不了），ESP32 再烧本项目固件。两台设备、两套固件。
 
 ---
 
-## 目录结构
+## 硬件接线（一步一步）
 
-```
-.
-├── LICENSE                        MIT 许可证（本项目代码）
-├── NOTICE.md                      版权与第三方组件声明（务必先读）
-├── README.md                      本文件
-├── .gitignore
-├── assets/                        展示素材（WebUI 截图 / 实物接线照 / 演示视频）
-├── firmware/                      编译好的 ESP32 固件（bin）
-│   ├── ESP32-ES8388-RADIO-v1.67-JITTERGAIN.bin  ★ 当前推荐：根治接收顿挫 + 增益默认 8×/AGC 关闭
-│   ├── ESP32-ES8388-RADIO-v1.66-SIGNED.bin      历史版本（含 Designed by BI4IXO 署名）
-│   └── ESP32-ES8388-RADIO-v1.66-NFLOCK.bin      历史版本
-├── firmware_source/               ESP32 完整 PlatformIO 工程（可直接编译）
-│   ├── platformio.ini
-│   ├── src/  data/web/  scripts/   （依赖库由 lib_deps 联网自动拉取，不含 lib/ 副本）
-│   └── docs/                      工程内说明
-├── radio_firmware/                电台侧 CAT 固件 + 注入脚本 + 说明（机型都需刷这里对应的固件）
-│   ├── LOSEHU132H_DOCK.bin        经典 UV-K5 / UV-K6（DP32G030）用 · 已实机验证
-│   ├── Dondji_K1_V3/              UV-K1 / K5 V3 / K6 V3（PY32F071）用 · 已编译+静态验证
-│   ├── UV-K10-Pro_TonTo/          UV-K10 Pro（PY32F071）用 · TonTo CAT 注入版，未实机验证
-│   └── 电台CAT固件说明.md
-├── docs/                          接线 / 物料 / 烧录 / CAT 解析 / 新手教程等
-└── third_party_licenses/          第三方开源许可证原文
-```
+### 物料
 
----
+| 物料 | 规格 | 说明 |
+|---|---|---|
+| ESP32-S3 开发板 | **N16R8**（16MB Flash + 8MB PSRAM） | 必须这个型号 |
+| ES8388 音频模块 | 带 NS4150B 功放、I2S 引脚引出 | 实测 I2C 地址 0x10 |
+| UV-K5 / K6 对讲机 | 已刷 CAT 固件 | 见下文 |
+| K 头线 | 2.5mm 三芯 + 3.5mm 三芯，尾部散线 | 成品写频线引不出音频 |
+| 电阻 / 电容 | 1kΩ ×1、1µF ×2 | 串口 RXD 保护、音频隔直 |
 
-## 快速开始
+### 接线总图
 
-### 1. 硬件
+![接线示意图](assets/接线示意图.svg)
 
-核心物料（详见 `docs/硬件物料清单.md`、`docs/硬件接线图文指南.html`）：
+> 三台设备、四组线：**CAT 串口（PTT 走 CAT 命令）+ I2S 音频 + I2C 控制 + 模拟音频**，外加**三者共地**。图中编号 ①~⑥ 对应下面每一步。
 
-- ESP32-S3 N16R8 开发板（16 MB Flash + 8 MB PSRAM）
-- ES8388 音频模块（带 NS4150B 功放）
-- 泉盛 **UV-K5 / UV-K6 / UV-K1 / UV-K10 Pro 任一对讲机**（都能用，但都要刷对应 CAT 固件，见下一步）
-- 2.5 mm 三芯线 + 3.5 mm 三芯线各一根（尾部散线，串口与音频按触点焊接）
-- 少量电阻（PTT 用 1 kΩ）与导线
+### 第 1 步：先接公共地（GND）
 
-#### 接线总览（三台设备、四组线）
+把 **ESP32 GND、ES8388 GND、电台 GND（2.5mm 底套）** 三者连到一起。
 
-ESP32-S3 是大脑（发 CAT 命令 + 跑 WebUI），ES8388 是耳朵和嘴（音频编解码），电台是被控对象。三者之间一共四组线：**CAT 串口 + I2S 音频 + 模拟音频 + PTT**，外加**三者共地**。
+> 全系统 GND 只有这一根，从 2.5mm 底套引出。它同时给串口做电平参考、给音频做回流。**不要画成"串口地""音频地"两根，也不要给 GND 串电容。**
 
-```mermaid
-graph LR
-    B[浏览器 / 手机<br/>HTTPS + WSS]
-    S["ESP32-S3 N16R8<br/>CAT 主叫 + WebUI"]
-    E["ES8388 音频模块<br/>I2C 配置 + I2S 音频"]
-    R["UV-K5 / K6 / K1 / K10 Pro 电台<br/>刷 CAT/DOCK 固件"]
+### 第 2 步：ESP32 ↔ ES8388（I2C 控制 + I2S 音频）
 
-    B <-->|WiFi| S
-    S -->|"I2C: SDA=14 SCL=13"| E
-    S <-->|"I2S: MCK=12 BCK=11 WS=9<br/>DOUT=10 DIN=46"| E
-    S <-->|"CAT 串口<br/>GPIO4←TXD GPIO5→RXD"| R
-    S -->|"PTT: GPIO15→1kΩ"| R
-    E <-->|"模拟音频经 K 头<br/>AF→LIN2 / LOUT2→MIC"| R
-    S ---|GND| E
-    S ---|GND| R
-```
+| ES8388 模块脚 | ESP32-S3 GPIO | 说明 |
+|---|---|---|
+| SDA / SCL | **14 / 13** | I2C 控制 |
+| MCLK | **12** | 主时钟 |
+| BCK | **11** | 位时钟 |
+| WS | **9** | 字选择 |
+| DIN（模块数据入） | **10** | S3 的 DOUT，**发送** |
+| DOUT（模块数据出） | **46** | S3 的 DIN，**接收** |
+| PA_EN（功放使能） | **3** | 高电平开启 |
+| VCC / GND | **5V / GND** | 模块必须 5V 供电 |
 
-#### ① ESP32-S3 ↔ ES8388（I2C 控制 + I2S 音频）
+> **收发方向别接反**：GPIO10 是 S3 发给 ES8388，GPIO46 是 S3 从 ES8388 收。接反会 RX 完全无声（源码里专门修过这个坑）。不同厂家模块丝印 DO/DI 方向不统一，认准收发方向即可。
 
-| 功能 | ES8388 模块脚 | ESP32-S3 GPIO | 说明 |
-|---|---|---|---|
-| I2C 控制 | SDA / SCL | **14 / 13** | 模块 I2C 地址实测 0x10 |
-| I2S 主时钟 | MCK | **12** | MCLK = 2.048 MHz（8 kHz × 256） |
-| I2S 位时钟 | BCK | **11** | |
-| I2S 字选择 | WS | **9** | |
-| I2S **发送** | 模块数据**输入** DIN/DI | **10** | S3 DOUT → 模块输入 |
-| I2S **接收** | 模块数据**输出** DOUT/DO | **46** | S3 DIN ← 模块输出 |
-| 功放使能 | PEN（NS4150B） | **3** | 高电平开启 |
-| 电源 | VCC / GND | **5V / GND** | 模块需 5V 供电 |
+### 第 3 步：ESP32 ↔ 电台（CAT 串口，PTT 走 CAT）
 
-> **DO / DI 丝印歧义**：各厂家模块丝印方向不统一，认准**收发方向**即可——GPIO10 是 ESP32 发送脚接模块输入，GPIO46 是 ESP32 接收脚接模块输出（对应源码 `audio_io_s3.cpp` 的 `.dout=10 / .din=46`）。
-
-#### ② ESP32-S3 ↔ 电台（K 头串口 + PTT）
-
-K 头是两个插头：**2.5mm（小）** 和 **3.5mm（大）**。关键记忆点：**GND 只在 2.5mm 底套，3.5mm 上没有 GND。**
+K 头是两个插头：**2.5mm（小）** 和 **3.5mm（大）**。记住一句话：**GND 只在 2.5mm 底套上，3.5mm 没有 GND。**
 
 | 插头 | 触点 | 功能 | 接到哪里 |
 |---|---|---|---|
-| 2.5mm | 尖端 Tip | AF 音频输出（电台→S3） | 经 1µF 隔直电容 → ES8388 **LIN2/RIN2** |
-| 2.5mm | 中环 Ring | 电台串口 **TXD** | S3 **GPIO4**（RX） |
-| 2.5mm | 底套 Sleeve | **GND（公共地）** | S3 GND + ES8388 GND |
+| 2.5mm | 尖端 Tip | AF 音频输出（电台→） | 经 1µF → ES8388 **LIN2/RIN2** |
+| 2.5mm | 中环 Ring | 电台 **TXD** | S3 **GPIO4** |
+| 2.5mm | 底套 Sleeve | **GND** | 公共地（第 1 步） |
 | 3.5mm | 尖端 Tip | MIC 偏置 +V | **悬空，千万别接** |
-| 3.5mm | 中环 Ring | MIC 输入（S3→电台） | ES8388 **LOUT2/ROUT2** 经 1µF 隔直电容 |
-| 3.5mm | 底套 Sleeve | 电台 **RXD**，兼作 **PTT** | S3 **GPIO5**（经 1kΩ）；PTT 用 GPIO15 经 1kΩ 接同节点 |
+| 3.5mm | 中环 Ring | MIC 输入（→电台） | ES8388 **LOUT2/ROUT2** 经 1µF |
+| 3.5mm | 底套 Sleeve | 电台 **RXD** | S3 **GPIO5**，建议串 1kΩ 保护 |
 
-> 部分 UV-K5 批次是单线半双工串口：若串口无反应，把 GPIO5 从 3.5mm 底套改接 **2.5mm 中环**（与 GPIO4 同节点），固件两种都支持。
+- 串口交叉接：**GPIO4 ← 电台 TXD，GPIO5 → 电台 RXD**。
+- PTT 走串口 CAT 命令 `0x0801`，**不需要外接 PTT 线**；3.5mm 底套只接 RXD。
+- 部分批次是单线串口：若串口无反应，把 GPIO5 从 3.5mm 底套改接 **2.5mm 中环**（与 GPIO4 同节点），固件两种都支持。
 
-#### ③ 音频链路（两条独立的路）
+### 第 4 步：接音频（两条独立的路）
 
-- **RX 听电台**：电台 K 头 AF → 1µF 隔直 → ES8388 **LIN2/RIN2** → I2S → S3 → WSS → 浏览器 WebAudio
-- **TX 对电台说话**：浏览器麦克风 → WSS → S3 → I2S → ES8388 **LOUT2/ROUT2** → 1µF 隔直 → K 头 MIC
-- 板载 NS4150B 功放接在 LOUT2/ROUT2 上，只服务 TX / 本地喇叭，**不在 RX 链路上**
+- **听电台**：电台 AF → 1µF → ES8388 **LIN2/RIN2** → I2S → S3 → WebRTC → 浏览器/App
+- **对电台说话**：麦克风 → WebRTC → S3 → I2S → ES8388 **LOUT2/ROUT2** → 1µF → 电台 MIC
+- 板载功放接在 LOUT2/ROUT2 上，只服务 TX 和本地喇叭，**不在 RX 链路上**
 
-#### 接线红线（必读）
+> 若 K 头直听很干净、但经 ES8388 采集有明显噪声：在 **RX 这一路**串一个 1:1 音频隔离变压器（如 ED8），噪声即可消除；TX 一路不用加。接法：次级出接 ES8388 LINE IN，初次级公共端短接后接唯一的 GND，1µF 隔直保留。
 
-1. **ESP32 所有 GPIO 只耐 3.3V**：电台 BAT+（约 7.4V）、3.5mm 尖端 +V、喇叭功放直出**绝不接 ESP32 / CODEC**。
-2. **必须共地**：S3 GND + ES8388 GND + 电台 GND 三者连通，否则串口乱码、音频无声。
-3. **PTT 线不能直接接 GND**（等于一直发射），必须由 GPIO15 经 1kΩ 控制（低电平发射、高阻释放，不需要三极管）。
-4. **断电操作**：所有焊接 / 插拔都在电台与 ESP32 断电状态下进行。
+### 接线红线
 
-> 高清大图版（含 K 头引脚剖面图、音频链路流程图、故障排查表）见 **`docs/硬件接线图文指南.html`**（双击用浏览器打开）；纯文字版见 `docs/接线指南.md`。引脚定义以 `firmware_source/platformio.ini` 的 `[env:esp32s3_n16r8]` 为准。
+1. ESP32 GPIO 只耐 3.3V：电台电池（7.4V）、3.5mm 尖端 +V、喇叭功放直出，**一律不接**。
+2. 三者必须共地，否则串口乱码、音频无声。
+3. 焊接 / 插拔都在**断电状态**下进行。
 
-### 2. 给电台刷 CAT 固件（硬性前提，K5/K6/K1 都要做）
+### 按顺序上电自检
 
-**四款机型都能用，但原厂固件都不支持 CAT，ESP32 无法控制，必须先刷入对应固件。** 按机型选择：
+1. 只接 GND + GPIO4 + GPIO5，串口应打印 `[radio] 固件: 经典 DOCK`，确认电台识别。
+2. 再加 ES8388 的 I2C/I2S/5V，串口打印 `chip id=0x83 0x89`，确认 codec 识别。
+3. 最后接音频线，进 WebUI 调接收增益（默认 0.8×，范围 0~2）、按 PTT 实测双向语音。
 
-| 你的机型 | 电台要刷的固件 | 适配状态 |
+---
+
+## 开始使用
+
+### 1. 给电台刷 CAT 固件
+
+原厂固件没有 CAT，必须刷：
+
+| 机型 | 电台固件 | 状态 |
 |---|---|---|
-| **UV-K5 / UV-K6 经典版**（DP32G030） | `radio_firmware/LOSEHU132H_DOCK.bin` | ✅ 作者实机验证，完整可用（含屏幕镜像） |
-| **UV-K1 / K5 V3 / K6 V3**（PY32F071） | `radio_firmware/Dondji_K1_V3/Dondji-v5.3.1-CAT注入.bin` | ✅ 已编译 + 静态验证，支持音频/PTT/屏幕镜像；尚未实机验证 |
-| **UV-K10 Pro**（PY32F071） | `radio_firmware/UV-K10-Pro_TonTo/TonTo-v1.0.2-CAT注入.bin` | ⚠️ 已编译 + 静态验证，支持音频/PTT/屏幕镜像；**未实机验证** |
+| UV-K5 / K6 经典版 | `radio_firmware/LOSEHU132H_DOCK.bin` | 已实机验证 |
+| K5/K6 V3、K1（PY32F071） | `radio_firmware/Dondji_K1_V3/` 内 CAT 注入版 | 已编译 + 静态验证 |
 
-> 注：K1 走的是 Dondji v5.3.1 中文固件基础上注入经典 DOCK 命令（因为 K1 没有 losehu 移植）；K10 Pro 走 TonTo v1.0.2（基于 F4HWN Fusion v7）注入同样的命令。注入细节、刷机方法分别见 `radio_firmware/Dondji_K1_V3/说明.md`、`radio_firmware/UV-K10-Pro_TonTo/说明.md`；经典机型见 `radio_firmware/电台CAT固件说明.md`。
+刷机前**先备份自己的 EEPROM**（每台机器独有的校准数据），方法见 `radio_firmware/电台CAT固件说明.md`。
 
-刷机前**务必先备份自己的 EEPROM**（内含每台机器独有的校准数据），方法见 `radio_firmware/电台CAT固件说明.md`。这些固件的来源与许可证见 `NOTICE.md`，请尊重原作者。
-
-### 3. 给 ESP32 烧录
-
-用 [esptool](https://github.com/espressif/esptool)：
+### 2. 给 ESP32 烧录
 
 ```bash
-# 全新板：烧完整镜像 @0x0（含 bootloader + 分区表 + app）
-esptool.py --port COM9 --baud 921600 write_flash 0x0 firmware/firmware.factory.bin
-
-# 已刷过升级：只写 app @0x10000，保留 WiFi/NVS
+# 升级（保留 WiFi/NVS）：只写 app 分区
 esptool.py --port COM9 --baud 921600 write_flash 0x10000 \
-  firmware/ESP32-ES8388-RADIO-v1.67-JITTERGAIN.bin
+  firmware/ESP32-ES8388-RADIO-v1.113-WebRTC-PGA24dB.bin
 ```
 
-> **v1.67 改动**（相对 v1.66）：给 WSS socket 开启 `TCP_NODELAY`，根治 RX 音频帧"成簇到达"造成的听感顿挫；RX 默认固定增益从 15× 降为 8×、AGC 默认关闭（接线改用隔直后底噪已很低，AGC 反而降信噪比）。WebUI / App 增益滑块上限从 50 收窄到 20，个位数可精调。需要时仍可通过运行时命令 `set_agc on:1` 开回 AGC、用 `set_rxgain` 调大增益，完全可回退。
+全新板需先烧 bootloader + 分区表（factory 镜像），可用源码自行编译生成。
 
-`firmware.factory.bin` 未随仓库提供时，可用源码自行编译生成（见下）。Windows 用户也可以用发布包里的图形化工具箱。
+### 3. 配网
 
-### 4. 配网使用
+首次上电进 AP 热点 `UVK5-XXXXXX`（无密码）→ 浏览器打开 `http://192.168.4.1` → 设置 WiFi 和口令 → 之后访问 `https://<设备IP>`。自签证书告警选"高级 → 继续"。
 
-首次上电进 AP 热点 `UVK5-XXXXXX`（无密码）→ 浏览器打开 `http://192.168.4.1` → 设置 WiFi 与访问口令 → 之后用 `https://<设备IP>` 访问。浏览器会提示自签证书告警，选"高级 → 继续"即可（详见"安全说明"）。
+### 4. 听语音
+
+语音走 WebRTC，两种客户端任选：
+
+- **浏览器**：打开设备 HTTPS 主页，允许麦克风权限即可通话。
+- **安卓 App**：安装 `apk/UVK5Remote-v1.12.apk`，填入设备地址连接。App 连接时会读取设备当前增益，不会覆盖网页上已调好的值。
 
 ---
 
@@ -204,38 +139,38 @@ cd firmware_source
 pio run -e esp32s3_n16r8
 ```
 
-依赖：PlatformIO + **pioarduino 的 espressif32_idf5 平台**（Arduino 3.x / IDF 5.5）。
+- 需要 PlatformIO + pioarduino 的 espressif32_idf5 平台（Arduino 3.x / IDF 5.5），首次编译需联网。
+- `lib_deps`（ESPAsyncWebServer / AsyncTCP / ArduinoJson）编译时联网拉取。
+- WebRTC 依赖的 `components/`（esp_peer / esp_audio_codec / esp_libsrtp）源码已随包提供，**已剔除预编译 `.a` 库**，首次编译会自动重建；`managed_components/` 由 ESP-IDF 组件管理器联网拉取（本包 `idf_component_manager.yml` 配了国内加速端点）。
+- `scripts/gen_assets.py` 在构建前把 `data/web/*` 内联为 `src/generated/web_assets.h`。
 
-- 本仓库 `platformio.ini` 中 `platform` 一行用的是 pioarduino 的官方 GitHub 地址（`https://github.com/pioarduino/platform-espressif32.git`），**换机器无需改路径，但首次编译需联网**；若要离线编译，可改成你本机已装好的 IDF5 平台路径。
-- **依赖库不随仓库分发**：`ESP32Async/ESPAsyncWebServer ^3.7.0`、`ESP32Async/AsyncTCP ^3.3.2`、`bblanchon/ArduinoJson ^6.21.5` 由 `lib_deps` 在编译时联网自动拉取，**首次编译请保持联网**（之后走缓存）。仓库里没有 `lib/` 本地副本，这是刻意精简，不是缺文件。
-- `scripts/gen_assets.py` 在构建前自动把 `data/web/*` 内联为 `src/generated/web_assets.h`。
-
-编译产物在 `.pio/build/esp32s3_n16r8/firmware.bin`。
-
----
-
-## 安全说明（重要）
-
-1. **HTTPS 证书是自签名的，私钥是公开的。** 仓库 `src/tls_cert.h` 里内联了一份演示用自签证书与私钥（域名 `uvk5.local`）。这份私钥随源码和固件公开，**只保证局域网"加密传输"，不提供任何身份认证，绝对不能用于公网或生产环境**。正式使用请自行生成并替换证书/私钥。
-2. **默认访问口令是 `uvk5admin`**，请在配网时改成自己的口令；不要把设备直接暴露到公网。
-3. **电台侧 EEPROM 备份因人而异**，不要拿别人的备份刷进自己的电台，会覆盖校准数据。
-4. 请遵守业余无线电法规：合法呼号、合法频段、发射功率限制，避免干扰他人。
+产物在 `.pio/build/esp32s3_n16r8/firmware.bin`。
 
 ---
 
-## 已知限制
+## 安全说明
 
-- 屏幕镜像需要电台固件按经典 DOCK 增量格式回传显存（`[Diff]+[byte][col][line]`）：本仓库的 LOSEHU132H_DOCK.bin（经典 K5/K6）、Dondji CAT 注入版（K1/V3）、TonTo CAT 注入版（K10 Pro）都满足；直接用现成的 V3 / Fusion 原版固件则不支持。
-- 发射期间固件暂停抓屏（把串口让给 PTT 保护），因此镜像不会显示发射横条，松手后恢复——设计取舍，非故障。
-- 全程 8 kHz 语音，匹配对讲机 300–3400 Hz 话音带宽。
-- 局域网 WSS 单连接（新连接接管旧连接）。
+1. HTTPS 证书自签名、私钥公开，**只保证局域网加密传输，不提供身份认证**，不要用于公网或生产环境。
+2. 默认口令 `uvk5admin`，配网时请改掉。
+3. 电台 EEPROM 备份因人而异，不要刷别人的。
+4. 请遵守业余无线电法规：合法呼号、频段、功率。
 
 ---
 
-## 致谢与开源协议
+## 目录
 
-本项目站在众多开源项目肩上，详见 **`NOTICE.md`**：ESPAsyncWebServer / AsyncTCP（LGPL-3.0）、ArduinoJson（MIT）、Speex / kissFFT（BSD）、esptool，以及 losehu、QuanshengDock、egzumer、Dondji、F4HWN / TonTo、K5Web、小智 AI 等社区项目。感谢各位原作者。
+```
+README.md          本文件
+assets/            接线示意图、WebUI 截图、演示视频
+firmware/          ESP32 固件 bin（当前推荐 v1.113）
+apk/               安卓客户端 v1.12
+firmware_source/   ESP32 完整 PlatformIO 工程（含 WebRTC 组件源码）
+radio_firmware/    电台侧 CAT 固件 + 说明
+docs/              接线 / 物料 / 烧录 / CAT 解析等详细文档
+NOTICE.md          第三方组件来源与许可证
+```
 
-本项目自身代码采用 **MIT 许可证**（见 `LICENSE`）；第三方组件按各自许可证执行，随附原文于 `third_party_licenses/`。
+## 许可
 
+本项目代码 MIT（见 `LICENSE`），第三方组件按各自许可证（见 `NOTICE.md` 与 `third_party_licenses/`）。
 WebUI 署名：**Designed by BI4IXO**。
