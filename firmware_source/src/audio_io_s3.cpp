@@ -3,14 +3,24 @@
 //   - I2S 底层改用 ESP-IDF 5.x i2s_std 新驱动 (对齐小智 AI / 验证项目)
 //     legacy i2s_driver_install 在 8kHz 下 fixed_mclk 不生效、数据格式不符,
 //     导致 ES8388 ADC/DAC 数字接口不工作 (模拟旁路能出声但数字路全断)。
-//   - I2S 硬件跑 24kHz (mclk_multiple=256, left_align=true), 与验证项目逐项一致
-//   - 内部做 24k <-> 8k 重采样, 上层 audio_io.h 接口 (8kHz μ-law 20ms 帧) 不变
+//   - I2S 硬件跑 48kHz (mclk_multiple=256, left_align=true), 与上层/Opus/APRS 全链同频
+//   - 全链零重采样: 不存在 decimate/upsample, 48kHz 20ms = 960 样本 = 1920B PCM
+//   - 参照 dkaukov/esp32-afsk (48000Hz AFSK1200) + ES8388 单速 256*fs (MCLK 12.288MHz)
 //   - I2S0 全双工: MCLK=12 BCLK=11 WS=9 DIN(模块DO)=10 DOUT(模块DI)=46
 //   - I2C 配置 ES8388 寄存器 (7 位地址 0x11)
 // ===========================================================================
 #include "audio_io.h"
+#include "task_psram.h"
 #include <driver/i2s_std.h>
 #include <Wire.h>
+
+// [v1.148] 音频任务动态优先级(均绑 core1, 均低于 WiFi/lwIP 内部任务 18~23):
+//   RX 态: audio_rx=9(活跃), audio_tx=4(空闲写静音)
+//   TX 态: audio_tx=9(活跃), audio_rx=6(保持改动前原级: 20ms 喂静音保活帧,
+//          高于 webrtc 编解码 5 但远低于 audio_tx 9, 不会抢活跃播放方向)
+#define AUDIO_PRIO_ACTIVE        9
+#define AUDIO_PRIO_RX_DURING_TX  6
+#define AUDIO_PRIO_IDLE          4
 
 // ---- 引脚 (build_flags 注入, 与硬件接线完全一致; 用户已确认 DO=GPIO10 DI=GPIO46) ----
 #ifndef ES8389_SDA
@@ -38,12 +48,13 @@
 #define ES8389_PA_EN 3    // 功放使能 (本板只用 3.5mm LINE OUT, 保留拉高无害)
 #endif
 
-// I2S 硬件采样率: 与上层一致取 8000Hz —— 整条链上不再有任何重采样。
-// 上层 AUDIO_SAMPLE_RATE=8000 (μ-law/WebSocket) 与硬件同频, RESAMPLE_RATIO=1,
-// 160 个 μ-law 解码样本直接写 I2S, 既无 3x 上采样也无镜像产物。
-// MCLK = 256 * 8000 = 2.048MHz, ES8388 从模式跟随 LRCK 8kHz (电台 8k 带宽足够)。
-#define I2S_HW_RATE     8000u
-#define RESAMPLE_RATIO  (I2S_HW_RATE / AUDIO_SAMPLE_RATE)   // 1
+// I2S 硬件采样率: 与上层 AUDIO_SAMPLE_RATE=48000 全链同频, 零重采样。
+// ES8388 单速模式 256*fs -> MCLK = 12.288MHz (48kHz 标准速率), 不再有
+// 2.048MHz MCLK 的 70/71 次谐波 (143.36/145.41MHz) 落入 2m APRS 频点。
+// 静态断言: 硬件与上层必须严格同频, 防止将来误配重采样。
+#define I2S_HW_RATE     48000u
+#define RESAMPLE_RATIO  1
+static_assert(AUDIO_SAMPLE_RATE == 48000u, "48kHz plan requires AUDIO_SAMPLE_RATE=48000");
 
 static uint8_t es8388_addr = 0x11;  // ES8388 7 位地址 (运行时探测)
 
@@ -70,19 +81,25 @@ enum {
 };
 
 // ---- 增益/路由配置 ----
-#define ES_ADC_PGA_ECHO        0x88   // 高增益档(+24dB); LINE IN 现也用同值 0x88, 见下方 ES_ADC_PGA_LINEIN
+#define ES_ADC_PGA_ECHO        0x88   // 高增益档(+24dB)
 #define ES_ADC_PGA_RECORD      0xAA
 // v1.110: LINE IN 模拟 PGA 由 0x00(0dB) 改为 0x88(+24dB, L/R 各 +24dB)。
 // 实测 0dB 时 ADC 原始语音峰值仅 17~44(满量程 32768), 数字后级被迫放大 30x,
 // 同时把 ADC 后固定的 +708 脉冲/量化噪声一起放大 -> 嗤嗤拉拉/破音; 提到 +24dB 后
 // 语音先被模拟前端抬足 16 倍, 固定数字干扰相对低 24dB, 用户实测破音明显消失。
-#define ES_ADC_PGA_LINEIN      0x88
+// 2026-12-31: RX 次级串入 1uF 隔直电容后偏磁解除、真实信号幅度增大, 0x88 导致正半周
+// 顶死 +32767 (3435 样本削顶); 运行时降到 0x44(+12dB) 后削顶 3435->61 且末段归零,
+// 底噪 (-30,23) 干净, 故将默认固化为 0x44, 留足模拟余量。
+// 2027-01-01: RX 改成 K 头 AF 直连(无隔直/无变压器)后输入电平又高约 12dB, +12dB 下强语音
+// 每秒上千样本撞满 ±32767 (ADC 硬截断, 数字限幅器救不回)。PGA 降到 0dB(0x00) 拿满模拟
+// 余量, 响度由数字侧固定 ×4 补回(见 app_core.cpp RX_ANALOG_PGA_COMP)。
+#define ES_ADC_PGA_LINEIN      0x00
 #define ES_ADC_INPUT_ROUTE     0x50   // LIN2+RIN2 (3.5mm LINE IN)
 #define ES_ADCPOWER_VAL        0x08
 #define ES_OUT_VOL_VAL         0x24
 
 // TX-5DR VoiceTxOutputPipeline: 帧带本地接收时间戳, 供 stale-frame dropping 用。
-// v1.50: data 改为 16bit PCM (int16 小端), WSS 载荷 320B, 帧总长 321B。
+// 16bit PCM (int16 小端), 48kHz 20ms: WSS 载荷 1920B, 帧总长 1921B。
 // rx_ms 只是固件队列元数据, 不上 WSS。
 typedef struct {
     int16_t data[AUDIO_FRAME_SAMPLES];
@@ -90,11 +107,6 @@ typedef struct {
 } pcm_frame_t;
 
 AudioIO audioIO;
-
-// ---- 软件环回诊断 ----
-static int16_t _swloop_pcm[AUDIO_FRAME_SAMPLES * 2];
-static volatile bool _sw_loopback = false;
-static volatile uint32_t _swloop_seq = 0;
 
 // ---- RX(接收)链路: 时分复用, 不做全双工同时工作 ----
 // 用户明确: 接收时 TX 音频链路可不工作; 发射时 RX 链路必须关闭。
@@ -111,10 +123,13 @@ AudioIO::AudioIO()
 #endif
       _inited(false), _tx_q(nullptr),
       _rx_task(nullptr), _tx_task(nullptr),
-      _tone_ms(0), _tone_phase(0.0f),
-      _ulaw_tone_ms(0), _ulaw_tone_phase(0.0f),
       _tx_session_active(false), _tx_last_rx_ms(0), _tx_first_rx_ms(0),
-      _tx_start_req(true) {}
+      _tx_start_req(true), _ota_quiet(false) {}
+
+void AudioIO::set_quiet(bool on) {
+    _ota_quiet = on;
+    if (on) flush_tx();
+}
 
 // ---- μ-law 编解码 (标准 G.711) ----
 uint8_t audio_ulaw_encode(int16_t pcm) {
@@ -171,7 +186,7 @@ static void i2c_scan() {
     if (n == 0) Serial.println("[es8388] 总线无设备 -> 检查 SDA/SCL + 3.3V + 共地");
 }
 
-// ES8388 初始化: 24kHz 标准配置 (对齐 esp_codec_dev es8388.c + 验证项目 echo-LIN2)
+// ES8388 初始化: 48kHz 标准配置 (对齐 esp_codec_dev es8388.c 单速 256*fs)
 static bool es8388_init() {
     Wire.begin(ES8389_SDA, ES8389_SCL, 100000);
     delay(300);
@@ -190,7 +205,7 @@ static bool es8388_init() {
     es_write(ES_DACCONTROL3, 0x04);   // 0x04 mute / 0x00 unmute&ramp
     es_write(ES_CONTROL2,    0x50);
     es_write(ES_CHIPPOWER,   0x00);   // normal all and power up all
-    // 【小智新增·关键】Disable the internal DLL to improve 8K sample rate
+    // 【小智 es8388.c 配置】Disable the internal DLL (MCLK=256*fs 直接驱动)
     es_write(0x35, 0xA0);
     es_write(0x37, 0xD0);
     es_write(0x39, 0xD0);
@@ -222,7 +237,7 @@ static bool es8388_init() {
     // 两条链独立, 无需断电防串扰。
     es_write(ES_ADCPOWER,    0xFF);   // 先关 ADC (初始化瞬间, 随后立即上电)
     if (_rx_enabled) {
-        es_write(ES_ADCCONTROL1, ES_ADC_PGA_LINEIN);  // LINE IN PGA +24dB(0x88), 模拟域抬足对讲机弱信号
+        es_write(ES_ADCCONTROL1, ES_ADC_PGA_LINEIN);  // LINE IN PGA 0dB(0x00), 直连信号留足模拟余量防撞轨
         es_write(ES_ADCCONTROL2, ES_ADC_INPUT_ROUTE);
         es_write(ES_ADCCONTROL3, 0x02);   // stereo
         es_write(ES_ADCCONTROL4, 0x0C);   // 16bit I2S
@@ -313,6 +328,15 @@ static bool i2s_std_init() {
 bool AudioIO::init() {
     if (_inited) return true;
 
+    // [v1.148] 音频任务动态优先级(均绑 core1):
+    //   活跃方向(接收时 audio_rx / 发射时 audio_tx) = 9: 压过 webrtc_enc/send/peer(5)。
+    //   实测(TX 段): audio_tx 原 prio4 被 Opus 解码(prio5)抢占 -> txwrite avg_dt=24ms,
+    //   max_dt 100~260ms, _tx_q 常驻 4~6 帧(80~120ms), 每秒丢 ~9 帧; 提级后应回到 50帧/s。
+    //   非活跃方向: 发射时 audio_rx 仍要 20ms 喂静音保活帧(v1.146), 保持原级 6
+    //   (高于 webrtc 5 但低于 audio_tx 9, 不抢活跃播放方向);
+    //   接收时 audio_tx 只写静音, 给 4。
+    //   上限 9 < WiFi/lwIP/esp_timer 内部任务(18~23), 不会饿死网络栈。
+
     // 先起 I2S/MCLK, 等稳定后再初始化 ES8388 (从模式依赖外部 MCLK)
     if (!i2s_std_init()) return false;
     delay(50);
@@ -326,12 +350,21 @@ bool AudioIO::init() {
 
     _inited = true;
     if (_rx_enabled) {
-        xTaskCreatePinnedToCore(rx_task_entry, "audio_rx", 4096, this, 5, &_rx_task, 1);
+        // 48kHz 全链后每帧 960 样本, I2S 采集必须硬实时: 优先级高于 webrtc_enc/webrtc_send/
+    // webrtc_peer (均 prio5/core1), 避免 Opus 48k 编码把 rx_task 挤到 >20ms/帧导致
+    // 稳态只跑 43 帧/秒 (缺 7 帧/秒 -> 卡顿/颤音)。官方 esp-webrtc-solution 音频任务
+    // 优先级 10 同样高于控制面。
+    // [v1.148] 按方向动态提级: 接收态 audio_rx=9 最高, audio_tx 空闲 4;
+    // 发射态 audio_tx=9 最高, audio_rx 降到 5(仍需 20ms 喂静音保活 v1.146)。
+    xTaskCreatePinnedPSRAM(rx_task_entry, "audio_rx", 6144, this, AUDIO_PRIO_ACTIVE, &_rx_task, 1);
     } else {
         Serial.println("[audio] RX 已禁用 (只发射, 不开ADC/不跑rx_task)");
     }
-    xTaskCreatePinnedToCore(tx_task_entry, "audio_tx", 4096, this, 4, &_tx_task, 1);
-    Serial.println("[audio] ES8388 I2S TX 就绪 (24kHz hw -> 8kHz app)");
+    xTaskCreatePinnedPSRAM(tx_task_entry, "audio_tx", 6144, this, AUDIO_PRIO_IDLE, &_tx_task, 1);
+    // 若 init 前已被置成发射态, 按当前方向补一次提级
+    if (_tx_task) vTaskPrioritySet(_tx_task, _tx_mode ? AUDIO_PRIO_ACTIVE : AUDIO_PRIO_IDLE);
+    if (_rx_task) vTaskPrioritySet(_rx_task, _tx_mode ? AUDIO_PRIO_RX_DURING_TX : AUDIO_PRIO_ACTIVE);
+    Serial.println("[audio] ES8388 I2S 就绪 (全链 48kHz 零重采样, MCLK 12.288MHz)");
     return true;
 }
 
@@ -347,7 +380,7 @@ bool AudioIO::feed_tx_pcm(const uint8_t *pcm, size_t n) {
     if (!_inited || !_tx_q) return false;
     pcm_frame_t frame;
     size_t written = 0;
-    // v1.50: 载荷按 320B (160×int16 LE) 切片; 不再 μ-law 解码。
+    // 载荷按 1920B (960×int16 LE) 切片; 48kHz 1:1, 无重采样。
     while (written + AUDIO_FRAME_BYTES <= n) {
         memcpy(frame.data, pcm + written, AUDIO_FRAME_BYTES);
         frame.rx_ms = millis();   // 本地到达时刻, 供 VoiceTxOutputPipeline 判 stale
@@ -376,11 +409,21 @@ bool AudioIO::feed_tx_pcm(const uint8_t *pcm, size_t n) {
 void AudioIO::set_tx_mode(bool tx) {
     if (_tx_mode == tx) return;
     _tx_mode = tx;
+    // [v1.148] 发射/接收切换时动态提级活跃方向音频任务, 降低非活跃方向:
+    // TX: audio_tx=9 最高(压过 Opus 编解码 5); audio_rx=6 仍按 20ms 喂静音保活。
+    // RX: audio_rx=9 最高; audio_tx=4 只写静音。
+    if (tx) {
+        if (_tx_task) vTaskPrioritySet(_tx_task, AUDIO_PRIO_ACTIVE);
+        if (_rx_task) vTaskPrioritySet(_rx_task, AUDIO_PRIO_RX_DURING_TX);
+    } else {
+        if (_rx_task) vTaskPrioritySet(_rx_task, AUDIO_PRIO_ACTIVE);
+        if (_tx_task) vTaskPrioritySet(_tx_task, AUDIO_PRIO_IDLE);
+    }
     if (!_inited) return;
     if (tx) {
-        Serial.println("[audio] TX 态: RX 数据软件丢弃 (ADC 常通)");
+        Serial.println("[audio] TX 态: RX 数据软件丢弃 (ADC 常通) [prio tx=9 rx=6]");
     } else {
-        Serial.println("[audio] RX 态: RX 链路恢复 (ADC 常通, 无上电瞬态)");
+        Serial.println("[audio] RX 态: RX 链路恢复 (ADC 常通, 无上电瞬态) [prio rx=9 tx=4]");
     }
 }
 
@@ -389,7 +432,7 @@ void AudioIO::flush_tx() {
     // TX-5DR: 新 PTT 会话 -> 置 inactive, tx_task 重新进入 startup gating,
     // 攒够小启动缓冲才开播, 不把旧帧 late-flush 出来。
     _tx_session_active = false;
-    // v1.61: 新 PTT 会话 -> 起始软起重新计时 (前 60ms 静音 + 240ms 余弦渐入)
+    // v1.61: 新 PTT 会话 -> 起始软起重新计时 (前 60ms 静音 + 240ms 余弦渐入)。
     _tx_start_req = true;
     // 不再 disable/enable TX I2S 通道: 停 BCLK/LRCK 会让从模式 ES8388 DAC
     // 重新锁定, 模拟工作点重建产生 <1s 直流瞬态 -> 经 1µF 进 K 头 MIC,
@@ -400,61 +443,6 @@ void AudioIO::flush_tx() {
     // "常通 + 软件 gating"方案根治上电瞬态(set_tx_mode 注释)。
 }
 
-void AudioIO::start_tone(int ms) {
-    if (_tx_q) xQueueReset(_tx_q);
-    _ulaw_tone_ms = 0;
-    _tone_phase = 0.0f;
-    _tone_ms = ms;
-}
-
-void AudioIO::start_ulaw_tone(int ms) {
-    if (_tx_q) xQueueReset(_tx_q);
-    _tone_ms = 0;
-    _ulaw_tone_phase = 0.0f;
-    _ulaw_tone_ms = ms;
-    Serial.printf("[tx] μ-law 自检音启动 (8k 1kHz→μ-law→解码→上采样→I2S, %dms)\n", ms);
-}
-
-void AudioIO::set_loopback(bool on) {
-    es_write(ES_DACCONTROL16, on ? 0x09 : 0x00);
-    es_write(ES_DACCONTROL17, on ? 0x50 : 0x90);
-    es_write(ES_DACCONTROL20, on ? 0x50 : 0x90);
-    Serial.printf("[audio] ES8388 LIN→OUT 模拟旁路 %s\n", on ? "开" : "关");
-}
-
-void AudioIO::set_sw_loopback(bool on) {
-    _sw_loopback = on;
-    Serial.printf("[audio] 软件环回(TX→RX内存) %s\n", on ? "开" : "关");
-}
-
-void AudioIO::dump_regs() {
-    struct { uint8_t reg; const char *name; } R[] = {
-        {ES_CONTROL1,"CTRL00"}, {ES_CONTROL2,"CTRL01"}, {ES_CHIPPOWER,"CHPWR02"},
-        {ES_ADCPOWER,"ADCPWR03"}, {ES_DACPOWER,"DACPWR04"}, {ES_MASTERMODE,"MST08"},
-        {ES_ADCCONTROL1,"ADC1_09"}, {ES_ADCCONTROL2,"ADC2_0A"}, {ES_ADCCONTROL3,"ADC3_0B"},
-        {ES_ADCCONTROL4,"ADC4_0C"}, {ES_ADCCONTROL5,"ADC5_0D"}, {ES_ADCCONTROL8,"LADCV10"},
-        {ES_ADCCONTROL9,"RADCV11"}, {ES_DACCONTROL1,"DAC1_17"}, {ES_DACCONTROL2,"DAC2_18"},
-        {ES_DACCONTROL3,"DAC3_19"}, {ES_DACCONTROL16,"DAC16_26"}, {ES_DACCONTROL17,"DAC17_27"},
-        {ES_DACCONTROL20,"DAC20_2A"}, {ES_DACCONTROL21,"DAC21_2B"},
-        {ES_LOUT1_VOL,"LOUT1_2E"}, {ES_LOUT2_VOL,"LOUT2_30"},
-    };
-    Serial.println("[es8388] === 寄存器实时快照 ===");
-    char line[160];
-    int n = 0;
-    for (unsigned i = 0; i < sizeof(R)/sizeof(R[0]); i += 4) {
-        n = 0; line[0] = 0;
-        for (unsigned j = i; j < i + 4 && j < sizeof(R)/sizeof(R[0]); j++) {
-            n += snprintf(line + n, sizeof(line) - n, " %s=%02X", R[j].name, es_read(R[j].reg));
-        }
-        Serial.println(line);
-    }
-}
-
-void AudioIO::set_reg(uint8_t reg, uint8_t val) {
-    es_write(reg, val);
-    Serial.printf("[es8388] SET R%02X=%02X -> 回读=%02X\n", reg, val, es_read(reg));
-}
-
 bool AudioIO::is_tx_idle() {
     if (!_tx_q) return true;
     return uxQueueMessagesWaiting(_tx_q) == 0;
@@ -463,79 +451,49 @@ bool AudioIO::is_tx_idle() {
 void AudioIO::rx_task_entry(void *arg) { static_cast<AudioIO *>(arg)->rx_task(); }
 void AudioIO::tx_task_entry(void *arg) { static_cast<AudioIO *>(arg)->tx_task(); }
 
-// 24kHz -> 8kHz 抽取: 3 点 FIR 低通抗混叠后再抽取
-// 原实现直接取 c, 24k 的 4~12kHz 高频噪声会混叠进 0~4kHz 语音带 -> 底噪/杂音.
-// 改成 [1 2 1]/4 低通 (截止约 6kHz), 显著抑制混叠, 语音带内噪声明显降低.
-static inline int16_t decimate(int16_t a, int16_t b, int16_t c) {
-    int32_t v = ((int32_t)a + ((int32_t)b << 1) + (int32_t)c) >> 2;
-    return (int16_t)v;
-}
-
 void AudioIO::rx_task() {
-    // I2S 硬件 8kHz 立体声: 每 20ms = 160 帧 * 2ch
-    const int HW_FRAMES = AUDIO_FRAME_SAMPLES * RESAMPLE_RATIO;  // 480
-    static int16_t raw[HW_FRAMES * 2];
-    int16_t pcm[AUDIO_FRAME_SAMPLES];
+    // I2S 硬件 48kHz 立体声: 每 20ms = 960 帧 * 2ch, 与上层严格 1:1, 零重采样
+    const int HW_FRAMES = AUDIO_FRAME_SAMPLES;  // 960
+    static int16_t raw[HW_FRAMES * 2];          // 3840B
+    // 48kHz 单帧 1920B PCM 放静态区, 不占任务栈: rx_task 栈帧与 8kHz 基线一致,
+    // 避免 i2s_channel_read / Serial.printf 嵌套调用时撑爆 4096B PSRAM 任务栈。
+    static int16_t pcm[AUDIO_FRAME_SAMPLES];
     size_t read_bytes = 0;
-    // 语音带通 (fs=8kHz)
+    // 语音带通 (fs=48kHz): 按时间常数换算, 保持与原 8kHz 基线 300-3400Hz 幅频等价
+    // (离线验证 tools/_verify_48k_plan.py: 带内最大偏差 0.837dB)
     float hp1_x1=0,hp1_y1=0,hp2_x1=0,hp2_y1=0;
     float lp1_y1=0, lp2_y1=0;
-    // 【v1.108 折中放宽 2026-12-20】用户实证: FM 广播(宽带)经同一链路饱满, 对讲语音(NFM 窄带)
-    // 却闷+电子音 -> 不是 Opus/链路问题, 是语音基频(80-150Hz)与清晰度辅音(3-4kHz)被两级滤波器二次砍掉。
-    // 保留两级 DC blocker 和带外噪声抑制, 只把截止放宽, 不旁路、不全通。
-    const float kHP = 0.95f;    // 高通单级 fc≈(1-k)*fs/(2π)=64Hz, 两级 -3dB≈100Hz。
-                                // 原 0.820=单级229Hz/两级356Hz, 把男声基频砍掉导致声音薄/不圆润。
-                                // 0.95 仍去直流+50Hz工频(实测底噪30%能量在300Hz以下, 保留部分抑制),
-                                // 但不再吃掉语音基频。逐样本一阶 DC blocker, 状态跨帧连续无台阶。
-    const bool  HP_BYPASS = false; // 【HPFIX 2026-12-11】false=启用两级 DC blocker: y=kHP*(y1+x-x1),
-                                  // 取代逐帧减均值(帧边界 6~21 倍跳变 -> 噔噔噔电子音)。
-                                  // true=旁路高通只留低通(旧行为), 保留供回退。
-    const bool  RX_DIRECT_OUT = false; // 【v1.110】直出对照已完成: 破音主因是 PGA=0dB 信号太小+
-                                      // 固定数字脉冲被 30x 放大; 现 PGA=+24dB, 恢复软件滤波
-                                      // (两级 DC blocker + 两级低通) 压底噪。true 仍可快速回退直出。
-    const float kLP = 0.88f;    // 低通 y=(1-k)y1+k·x: 两级 -3dB≈2.4kHz, 3kHz≈-3.8dB, 4kHz≈-4.2dB。
-                                // 原 0.808=两级 -6dB@3k/-6.8dB@4k, 把对讲语音的清晰度辅音(3-4kHz)闷掉。
-                                // 0.88 拿回辅音提升字清晰度, 同时仍压 4kHz 带外噪声(不取全通 1.0)。
-                                // 旧注释 0.905=4kHz仅-1.66dB(近全通)/0.0983=131Hz(闷掉)均弃用。
+    const float kHP = 0.989842f; // 两级 DC blocker, 单级 -3dB@~76Hz (原 8k kHP=0.95 对应 ~64Hz)
+    const bool  HP_BYPASS = false;
+    const bool  RX_DIRECT_OUT = false;
+    const float kLP = 0.4100f;   // 两级低通 y=(1-k)y1+k·x, 单级 -3dB@~4.5kHz;
+                                 // 4kHz 以上带外噪声抑制比原 8k 更干净, 语音带内等价
     int64_t d_sum=0; uint32_t d_cnt=0,d_clipLo=0,d_clipHi=0,d_last_ms=millis();
     int32_t d_min=32767, d_max=-32768;
     int32_t r_min=32767, r_max=-32768;
     uint32_t reads_ok=0, reads_bad=0;
-    uint32_t last_seq = 0;
     while (_inited) {
-        if (_sw_loopback) {
-            uint32_t seq = _swloop_seq;
-            if (seq == last_seq) { vTaskDelay(pdMS_TO_TICKS(2)); continue; }
-            last_seq = seq;
-            // _swloop_pcm 是 8k 立体声 (160*2); 硬件同为 8k 时直接 1:1 拷入 raw
-            for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
-                for (int r = 0; r < RESAMPLE_RATIO; r++) {
-                    raw[2*(i*RESAMPLE_RATIO+r)]   = _swloop_pcm[2*i];
-                    raw[2*(i*RESAMPLE_RATIO+r)+1] = _swloop_pcm[2*i+1];
-                }
-            }
-            read_bytes = sizeof(raw);
-        } else {
+        if (_ota_quiet) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+        {
             esp_err_t e = i2s_channel_read(rx_handle, raw, sizeof(raw), &read_bytes, pdMS_TO_TICKS(200));
             if (e != ESP_OK || read_bytes != sizeof(raw)) { reads_bad++; vTaskDelay(pdMS_TO_TICKS(5)); continue; }
         }
         reads_ok++;
-        // 发射态: ADC 已关, 这里读到的是无效数据。只消费 DMA 防止溢出,
-        // 不处理、不回调 —— 彻底切断 RX 链路进入 WSS/浏览器的通路。
-        if (_tx_mode) continue;
+        // 发射态: 只消费 DMA 防止溢出, 不处理 RX 语音。
+        // [v1.146] 但仍给上层送一帧全 0 PCM: 发射期间按 20ms 节拍向 WebRTC 喂
+        // 静音帧, 保持设备->对端的 RTP 媒体流(否则 sent=0/s, 对端约 9s 判定断链
+        // 并 close DTLS(ret -30848) -> 重建 agent 重连空窗 -> TX 队列 underrun
+        // 断续; 2027-01-01 长发声实测每段 PTT 9.0~9.6s 必断)。app_core::on_rx_audio
+        // 在 trx_tx 分支只把该帧转给 webrtc_app_on_rx_pcm, 不进 WSS/录音/AGC。
+        if (_tx_mode) {
+            memset(pcm, 0, sizeof(pcm));
+            if (_rx_cb) _rx_cb(pcm, AUDIO_FRAME_SAMPLES);
+            continue;
+        }
         // 去直流由下面两级 DC blocker 逐样本完成(HP_BYPASS=false), 不丢帧、无静默期。
         for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
-            // RESAMPLE_RATIO=1 时硬件帧与上层同频, 直接取当前帧;
-            // (旧写法 raw[2*k+4] 在 i=159 会越界读到 raw[322], 数组只有 320 个)
-            int32_t a, b;
-            if (RESAMPLE_RATIO == 1) {
-                b = raw[2 * i];
-                a = b;
-            } else {
-                int k = i * RESAMPLE_RATIO;
-                a = decimate(raw[2*k], raw[2*k+2], raw[2*k+4]);
-                b = raw[2*k+4];
-            }
+            int32_t a = raw[2 * i];
+            int32_t b = a;
             if (b < r_min) r_min = b;
             if (b > r_max) r_max = b;
             d_sum += a; d_cnt++;
@@ -585,13 +543,12 @@ void AudioIO::rx_task() {
 }
 
 void AudioIO::tx_task() {
-    pcm_frame_t frame;
-    // 8kHz 160 样本 -> 硬件帧 (RESAMPLE_RATIO=1 时即 1:1), 立体声
-    const int HW_FRAMES = AUDIO_FRAME_SAMPLES * RESAMPLE_RATIO;
+    static pcm_frame_t frame;   // 1924B 放静态区, 与 rx_task 对称, 降低 PSRAM 栈压力
+    // 48kHz 960 样本 -> 硬件帧 1:1, 立体声
+    const int HW_FRAMES = AUDIO_FRAME_SAMPLES;
     static int16_t dac[HW_FRAMES * 2];
     // 【原声直出基线】TX 链上不做任何幅度/滤波/限幅处理: μ-law 解码后直接上采样送 DAC。
     // 目的: 先建立干净基线, 听测后再逐项加回处理(一次一个), 定位失真来源。
-    uint32_t tone_wbytes = 0, tone_frames = 0, tone_last = millis();
 
     // 【只读诊断】TX 收到的 μ-law 帧统计: RMS/峰值/过零率(过零率高=尖锐高频噪声)。
     // 不改变任何音频数据, 仅统计 + 镜像到软件环回缓冲供 WSS 抓帧做 FFT。
@@ -610,72 +567,18 @@ void AudioIO::tx_task() {
     const uint32_t SOFT_TOTAL = SOFT_SIL + SOFT_RAMP;
     uint32_t soft_n = SOFT_TOTAL;   // 上电默认视为已软起过, 等首个会话置 0
 
-    // 把 8kHz 单声道 src[AUDIO_FRAME_SAMPLES] 铺成立体声 dac[] (ratio=1 时纯拷贝)
-    auto upsample_stereo = [&](const int16_t *src) {
-        for (int i = 0; i < AUDIO_FRAME_SAMPLES - 1; i++) {
-            int16_t s0 = src[i], s1 = src[i+1];
-            for (int r = 0; r < RESAMPLE_RATIO; r++) {
-                int32_t v = s0 + ((int32_t)(s1 - s0) * r) / RESAMPLE_RATIO;
-                int k = i * RESAMPLE_RATIO + r;
-                dac[2*k] = dac[2*k+1] = (int16_t)v;
-            }
-        }
-        // 最后一帧补值
-        int16_t sl = src[AUDIO_FRAME_SAMPLES - 1];
-        for (int r = 0; r < RESAMPLE_RATIO; r++) {
-            int k = (AUDIO_FRAME_SAMPLES - 1) * RESAMPLE_RATIO + r;
-            dac[2*k] = dac[2*k+1] = sl;
+    // 48kHz 单声道 src[] 铺成立体声 dac[], 1:1 拷贝, 零重采样
+    auto to_stereo = [&](const int16_t *src) {
+        for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
+            dac[2 * i] = dac[2 * i + 1] = src[i];
         }
     };
 
     while (_inited) {
+        if (_ota_quiet) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         // v1.61: 新 PTT 会话(flush_tx 置位) -> 起始软起重新计时
         if (_tx_start_req) { _tx_start_req = false; soft_n = 0; }
 
-        if (_ulaw_tone_ms > 0) {
-            // μ-law 自检音: 在 8k 域生成 1kHz 正弦 → μ-law 编码 → μ-law 解码 →
-            // upsample_stereo → I2S。数字处理链与真实语音完全相同, 只是数据源
-            // 是固件自己而非 WS。不经 PTT、不经队列, 避免节奏错位。
-            int16_t src[AUDIO_FRAME_SAMPLES];
-            const float STEP = 6.2831853f * 1000.0f / (float)AUDIO_SAMPLE_RATE;
-            for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
-                int16_t pcm = (int16_t)(sinf(_ulaw_tone_phase) * 12000.0f);
-                _ulaw_tone_phase += STEP;
-                if (_ulaw_tone_phase > 6.2831853f) _ulaw_tone_phase -= 6.2831853f;
-                src[i] = audio_ulaw_decode(audio_ulaw_encode(pcm));  // 真实 μ-law 往返
-            }
-            upsample_stereo(src);
-            size_t w = 0;
-            i2s_channel_write(tx_handle, dac, sizeof(dac), &w, pdMS_TO_TICKS(40));
-            _ulaw_tone_ms -= AUDIO_FRAME_MS;
-            vTaskDelay(pdMS_TO_TICKS(AUDIO_FRAME_MS));  // 按 20ms 节奏, 与真实帧一致
-            continue;
-        }
-        if (_tone_ms > 0) {
-            // 测试音直接按硬件采样率生成 (不经重采样)
-            for (int i = 0; i < HW_FRAMES; i++) {
-                int32_t s = (int32_t)(sinf(_tone_phase) * 12000.0f);
-                // 修复: 原写 2π/24000 = 1Hz (次声波, 人耳听不到, 诊断失效)。
-                // 1kHz 相位增量应为 2π*1000/24000 = 2π/24。
-                _tone_phase += 6.2831853f * 1000.0f / (float)I2S_HW_RATE;
-                if (_tone_phase > 6.2831853f) _tone_phase -= 6.2831853f;
-                dac[2*i] = dac[2*i+1] = (int16_t)s;
-            }
-            if (_sw_loopback) {
-                memcpy(_swloop_pcm, dac, sizeof(_swloop_pcm));
-                _swloop_seq++;   // 通知 rx_task 有新环回数据 (修复: 原缺失导致软件环回永久卡死)
-            }
-            size_t w=0; esp_err_t we = i2s_channel_write(tx_handle, dac, sizeof(dac), &w, pdMS_TO_TICKS(40));
-            tone_wbytes += w; tone_frames++;
-            if (millis() - tone_last >= 500) {
-                Serial.printf("[tx] 测试音写I2S: %lu帧/%lu字节 err=%d 样本=%d\n",
-                              (unsigned long)tone_frames, (unsigned long)tone_wbytes,
-                              (int)we, (int)dac[0]);
-                tone_wbytes=tone_frames=0; tone_last=millis();
-            }
-            _tone_ms -= 20;
-            continue;
-        }
         // ---- TX-5DR VoiceTxOutputPipeline ----
         // 策略(严格对齐 tx5dr_realtime_audio.md:360-381):
         //  · 非阻塞取帧; 固定 20ms 播放节拍, 不受浏览器生产节奏驱动
@@ -684,7 +587,7 @@ void AudioIO::tx_task() {
         //  · 欠载 -> 短静音后凭 fresh 帧恢复
         // 【断续修复】队列空时阻塞等待一帧(最多20ms), 不再非阻塞轮询。
         // 原写法 timeout=0: 队列一空就全速 memset(dac,0) 灌静音,
-        // 直到填满 DMA 8*256=2048帧=256ms@8k, 随后新到帧必须排完这256ms静音
+        // 直到填满 DMA 8*256=2048帧=42.7ms@48k, 随后新到帧必须排完这段静音
         // 才能写进 DMA -> 帧龄>100ms 被判 stale 丢弃 -> 每秒只播22~44帧(断续)。
         // 改为阻塞后队列空时任务挂起, DMA 内积压始终<=1帧, 帧龄稳定<20ms。
         BaseType_t got = xQueueReceive(_tx_q, &frame, pdMS_TO_TICKS(AUDIO_FRAME_MS));
@@ -750,13 +653,6 @@ void AudioIO::tx_task() {
                 d_tx_prev = (int16_t)v;
             }
             d_tx_frames++;
-            // 【只读诊断】镜像到软件环回缓冲, 供 WSS 抓真实 TX 帧做 FFT
-            if (_sw_loopback) {
-                for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
-                    _swloop_pcm[2*i] = _swloop_pcm[2*i+1] = src[i];
-                }
-                _swloop_seq++;
-            }
             uint32_t d_tx_now = millis();
             if (d_tx_now - d_tx_last >= 1000) {
                 float mean = d_tx_cnt ? (float)d_tx_sum / d_tx_cnt : 0;
@@ -768,7 +664,7 @@ void AudioIO::tx_task() {
                 d_tx_sum=d_tx_sum2=0; d_tx_cnt=d_tx_zc=d_tx_frames=0;
                 d_tx_min=32767; d_tx_max=-32768; d_tx_last=d_tx_now;
             }
-            upsample_stereo(src);
+            to_stereo(src);
         } else {
             memset(dac, 0, sizeof(dac));
         }

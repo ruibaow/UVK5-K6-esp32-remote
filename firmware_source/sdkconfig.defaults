@@ -1,0 +1,44 @@
+# ESP32-S3 N16R8 — WebRTC DTLS-SRTP 必需配置
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_FREERTOS_HZ=1000
+CONFIG_MBEDTLS_SSL_PROTO_DTLS=y
+CONFIG_MBEDTLS_SSL_DTLS_SRTP=y
+CONFIG_MBEDTLS_X509_CREATE_C=y
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+# Arduino as IDF component (官方 FastLED CI 用法)
+CONFIG_AUTOSTART_ARDUINO=y
+# Flash 16MB + PSRAM OCT
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+# WebRTC 集成: 让 esp_peer/mbedtls 的中小块分配可 fallback 到 PSRAM,
+# 把紧张的 internal RAM 让给手写 HTTPS 的 SSL 上下文与任务栈
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
+
+# 官方 esp-webrtc-solution: 把 mbedTLS/LWIP 大块分配到 PSRAM,
+# 给 esp_peer DTLS + 手写 HTTPS 握手留出 internal RAM
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+# [v1.126] OTA 写 Flash 期间保持 cache 使能, 使 HTTPS/WSS 的 PSRAM 任务栈安全:
+#   本板 flash JEDEC=0x1c7018 (XMC), 不在 IDF 5.5.6 spi_flash_chip_generic_get_caps
+#   的 SPI_FLASH_CHIP_CAP_SUSPEND 白名单 (0x46/0x20/0xa1), 因此不能开
+#   CONFIG_SPI_FLASH_AUTO_SUSPEND (esp_flash_suspend_cmd_init 会返回 NOT_SUPPORTED)。
+#   SPIRAM_XIP_FROM_PSRAM 不依赖 flash suspend 能力: 启动时把 .text/.rodata 复制到
+#   PSRAM 并重映射, OTA 写分区时 spi1_start 走 ESP_FLASH_START_FLAG_NO_READ +
+#   OP_TYPE_MMAP_LOCK 路径而不禁用 cache (本项目无 spi_flash_mmap 调用), PSRAM 栈可访问。
+#   IDF 5.5.6 已修复 AR2023-003。
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+
+# [v1.132] WebUI 大页面传输卡顿根因: 默认 TCP 发送缓冲/接收窗口仅 5760B,
+# 完整首页 123666B 传到 4524B 即撞满 sndbuf -> [bio] send EAGAIN 连续风暴,
+# 偶发 5~9s 超时导致浏览器白屏/打不开。调到 32KB, 配合
+# CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y 从 PSRAM 分配 pbuf,
+# 不增加紧张的 internal RAM (实测握手时仅 ~19KB 空闲)。
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+# 恢复 WiFi mDNS 与 LittleFS 组件配置 (wifi_portal.cpp / recorder.cpp 依赖)
+CONFIG_MDNS_MAX_INTERFACES=3
+CONFIG_LITTLEFS_PAGE_SIZE=256

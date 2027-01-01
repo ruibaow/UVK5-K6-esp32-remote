@@ -7,6 +7,7 @@
 #include "radio_driver.h"
 #include "audio_io.h"
 #include "recorder.h"
+#include "aprs_vendor/net/aprs_is.h"
 
 #ifndef RECOVER_BTN_GPIO
 #define RECOVER_BTN_GPIO 0        // 板载 BOOT 按键 (低有效)
@@ -64,6 +65,10 @@ void setup() {
         Serial.println("[radio] 串口已打开 (UART2, 38400)");
     }
 
+    // [v1.128] 电台刷机透传: 若上次开启了持久化标志, 开机直接进入透传
+    // (上位机打开 COM9 会触发 ESP32 复位, 不持久化则复位后透传丢失)
+    app_boot_radio_bridge();
+
 #ifndef UVK5_S3
     // TLS 握手保留区 (仅老 ESP32 内存碎片环境需要; S3 有 PSRAM 不需要)
     https_tls_arena_hold();
@@ -95,5 +100,7 @@ void loop() {
     }
 
     wifiPortal.loop();
+    web_ota_tick();   // [v1.135] OTA 上传中断看门狗
+    if (!app_ota_quiet()) aprsIsLoop();   // [v1.139] platy-aprs APRS-IS 客户端
     vTaskDelay(pdMS_TO_TICKS(50));
 }

@@ -1,4 +1,6 @@
 #include "radio_driver.h"
+#include "app_core.h"
+#include "task_psram.h"
 
 #ifndef RADIO_UART_RX
 #define RADIO_UART_RX 4
@@ -7,24 +9,47 @@
 #define RADIO_UART_TX 5
 #endif
 
-// 按键定速 (针对电台固件 KEYBOARD_Poll/CheckKeys 的消费节奏, 见 key_task 注释):
-//   电台 app.c CheckKeys 每 10ms 调 KEYBOARD_Poll; "按下"与"松开"各需约 4 次
-//   连续同值采样才注册 (key_debounce_10ms≈4 → 40ms); 固件 gSimulateKey 单帧
-//   强制返回 6 次 (60ms) 后才回落到 gSimulateHold。因此:
-//   - 按下帧后至少保持 KEY_HOLD_MS 再发释放帧 (保证按下注册);
-//   - 相邻两次按下帧间隔 >= KEY_MIN_GAP_MS (保证中间有 >=40ms 的"松开"窗口,
-//     否则快速连按会被固件并成一次长按, 中间的按键全部丢失)。
-#define KEY_HOLD_MS     70
-#define KEY_MIN_GAP_MS  120
-#define KEY_RELEASE_GAP_MS 50    // 释放帧后至少 50ms 才允许下一按下 (给固件采到 INVALID)
-#define KEY_STUCK_MS    10000   // 按住超时自动释放 (浏览器丢 STOP 的兜底)
+// 按键节奏 (对齐 nicsure/quansheng-dock-fw CMD_0801 + KEYBOARD_Poll):
+//   普通键一律置 UVK5_KEY_CLICK (0x20), 电台 gSimulateHold = KEY_INVALID,
+//   gSimulateKey 连续返回 6 次 (60ms) 后自动松开 —— 单帧自释放, 无释放帧可丢。
+//   相邻两次按下间隔 >= KEY_MIN_GAP_MS (> 电台 60ms 自释放窗口), 保证两次按键
+//   之间固件采到 INVALID, 快速连按不会被并成一次长按。
+//   不再补发显式 19 (旧版 click + 200ms + 19 的混合语义): B3 固件的 19 会立刻清
+//   gSimulateKey (app/uart.c:685-691), 而它回 0x0803 时整段关中断
+//   (app.c:1120-1126, 最坏 ~0.8s), 排队的 19 会把还没采完的单击截断 -> 静默丢键。
+//   上游参考 A/B 的 click 语义同样不需要释放帧。
+//   PTT 是唯一 hold 语义键, 由 ptt_task 每 50ms 重发 16 + set_ptt(false)/断链
+//   发 19 释放, 与上游 QuanshengDock/Serial/PTT.cs:309,318 一致。
+#define KEY_MIN_GAP_MS  130
+// 键帧写出后延迟多久请求一次 0x0803 差分抓屏 (由 key_task 在发送成功后调用
+// app_screen_request_delta)。电台在下一个 10ms 时片处理 0x0801, 但改频类按键在
+// 同一时片末尾 ProcessKey 里同步写 EEPROM (~200ms) 之后才重绘, 所以第一次抓屏
+// 往往只拿到"空差分"(旧画面); app_core screen_task 收到空差分后 15ms 自动重抓,
+// 不需要像参考 B 那样固定等 0.5s 才能看到新画面。这里取小值让非改频类按键
+// (菜单/状态键, 不写 EEPROM) 尽快出图, 改频键由空差分重抓兜底。
+#define KEY_SCREEN_DELAY_MS 80
+// 对齐 PvtTony/uvk5-remote comm.py:send_command() 每条命令后 await asyncio.sleep(0.1):
+// 38400 8N1 下给电台留出 100ms 命令处理/渲染窗口, 让 0x0801 按键与 0x0803 抓屏
+// 不挤在一起。PTT 维持帧/释放帧/清键帧走 paced=false 不受此限。
+#define CAT_CMD_GAP_MS  100
+
+// [v1.148] CAT 任务统一最高应用优先级 (uvk5_rx/key/ptt 全绑 core0)。
+// 上限说明: 仍低于 WiFi(23)/lwIP tcpip(18)/esp_timer(22) 等系统内部任务,
+// 避免饿死网络栈; 高于本工程所有应用任务(音频活跃 9, WebRTC 5, 屏幕/轮询 1~2)。
+// 保护: UART 写由 FreeRTOS mutex 保护(_wlock/_gap_lock/_tlock/_pttlock, 自带
+// 优先级继承); PTT 16/19 帧走 paced=false 不受 100ms 节流, 且与维持帧共用
+// _pttlock 保证 "16 在 19 之前" 不乱序; set_ptt 调用路径还会临时提级调用者。
+#define RADIO_CAT_PRIO  10
 
 RadioDriver radio;
 
 RadioDriver::RadioDriver()
-    : _serial(nullptr), _baud(38400), _ready(false),
+    : _serial(nullptr), _baud(38400), _ready(false), _ota_quiet(false),
       _session(UVK5_SESSION_ID), _fw(UVK5_FW_NONE), _ptt_on(false),
-      _rx_queue(nullptr), _wlock(nullptr), _tlock(nullptr), _key_q(nullptr),
+      _rx_queue(nullptr), _wlock(nullptr), _gap_lock(nullptr), _tlock(nullptr),
+      _pttlock(nullptr),
+      _last_cat_ms(0), _key_in(0), _key_qdrop(0), _key_tx(0), _key_txfail(0),
+      _key_q(nullptr),
       _rx_task(nullptr), _ptt_task(nullptr), _key_task(nullptr) {
     _err[0] = 0;
     _screen_seq = 0;
@@ -52,7 +77,10 @@ bool RadioDriver::begin(uint32_t baud) {
     if (!_rx_queue) _rx_queue = xQueueCreate(8, sizeof(uvk5_frame_t));
     else            xQueueReset(_rx_queue);
     if (!_wlock) _wlock = xSemaphoreCreateMutex();
+    if (!_gap_lock) _gap_lock = xSemaphoreCreateMutex();
     if (!_tlock) _tlock = xSemaphoreCreateMutex();
+    if (!_pttlock) _pttlock = xSemaphoreCreateMutex();
+    _last_cat_ms = millis();
     if (!_key_q) _key_q = xQueueCreate(32, sizeof(uint8_t));
     else xQueueReset(_key_q);
     if (!_screen_sem) {
@@ -62,7 +90,7 @@ bool RadioDriver::begin(uint32_t baud) {
     }
     // 资源必须齐全才置 _ready —— 曾因堆不足 xQueueCreate 返回 NULL 而不检查,
     // 首次 CAT 轮询 drain() 即 xQueueReceive(NULL) 断言 -> 重启循环
-    if (!_rx_queue || !_wlock || !_tlock || !_key_q || !_screen_sem) {
+    if (!_rx_queue || !_wlock || !_gap_lock || !_tlock || !_pttlock || !_key_q || !_screen_sem) {
         Serial.println("[radio] 资源创建失败(堆不足), 未就绪");
         return false;
     }
@@ -70,13 +98,15 @@ bool RadioDriver::begin(uint32_t baud) {
     _fw = UVK5_FW_NONE;
 
     if (!_rx_task) {
-        xTaskCreatePinnedToCore(rx_task_entry, "uvk5_rx", 4096, this, 3, &_rx_task, 0);
+        xTaskCreatePinnedPSRAM(rx_task_entry, "uvk5_rx", 4096, this, RADIO_CAT_PRIO, &_rx_task, 0);
     }
     if (!_ptt_task) {
-        xTaskCreatePinnedToCore(ptt_task_entry, "uvk5_ptt", 4096, this, 2, &_ptt_task, 0);
+        // [v1.148] CAT 最高应用优先级 10: 必须高于 core0 上的 screen(1)/ws_audio(1)/
+        // 串口接收(3)/WSS连接(2)/轮询(2), 保证 50ms 维持帧与 19 释放帧不被饿死。
+        xTaskCreatePinnedPSRAM(ptt_task_entry, "uvk5_ptt", 4096, this, RADIO_CAT_PRIO, &_ptt_task, 0);
     }
     if (!_key_task) {
-        xTaskCreatePinnedToCore(key_task_entry, "uvk5_key", 3072, this, 4, &_key_task, 0);
+        xTaskCreatePinnedPSRAM(key_task_entry, "uvk5_key", 3072, this, RADIO_CAT_PRIO, &_key_task, 0);
     }
     return true;
 }
@@ -110,25 +140,39 @@ bool RadioDriver::is_connected() {
     return _fw != UVK5_FW_NONE;
 }
 
+void RadioDriver::set_quiet(bool on) {
+    _ota_quiet = on;
+    if (on && _rx_queue) xQueueReset(_rx_queue);
+}
+
 void RadioDriver::rx_task_entry(void *arg) {
     static_cast<RadioDriver *>(arg)->rx_task();
 }
 
 void RadioDriver::rx_task() {
+    uvk5_ui_frame_t ui = {};
     while (_ready) {
+        if (_ota_quiet) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         if (_serial && _serial->available()) {
             uint8_t byte = (uint8_t)_serial->read();
             uvk5_frame_t frame;
-            if (uvk5_parser_feed(&_parser, byte, &frame)) {
+            ui.valid = false;
+            if (uvk5_parser_feed_ui(&_parser, byte, &frame, &ui)) {
                 if (frame.opcode == UVK5_CMD_SCREEN) {
                     // 0x0803 屏幕帧: 载荷可能远超队列帧上限, 在此即时解码,
-                    // 不入队 (ext 指针仅在下一次 feed 前有效)
+                    // 不入队 (ext 指针仅在下一次 feed 前有效)。
+                    // B3/PvtTony 固件是被动应答 (只有 grab_screen 请求才有回包),
+                    // 不做"电台主动推屏"标记 —— 曾因把每次应答当主动推屏, 自激
+                    // 刷新 radio_pushing 门控, 导致新客户端最长 1s 拿不到基线。
                     const uint8_t *d = frame.ext ? frame.ext : frame.params;
                     size_t n = frame.ext ? frame.ext_len : frame.param_len;
                     handle_screen_frame(d, n);
                 } else {
                     if (_rx_queue) xQueueSend(_rx_queue, &frame, 0);
                 }
+            } else if (ui.valid) {
+                // 上游 QuanshengDock 0xB5 UI 事件帧: 直接推状态, 不进 _rx_queue、不拿 _tlock
+                app_on_radio_ui_event(ui);
             }
         } else {
             vTaskDelay(pdMS_TO_TICKS(1));
@@ -145,8 +189,14 @@ void RadioDriver::ptt_task() {
     // 经典 DOCK: 发射期间每 50ms 重发 KEY_PTT (=16), 与 nicsure 一致,
     // 防止单帧丢失导致无法起发。固件侧 gSimulateHold 会保持按下。
     while (_ready) {
-        if (_ptt_on && _fw == UVK5_FW_CLASSIC) {
-            send_key(UVK5_KEY_PTT);
+        if (_ota_quiet) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+        // 与 set_ptt(false) 的释放帧共用 _pttlock: 保证最后一帧 16 一定在 19 之前
+        // 落盘, 不会出现"松开后 ptt_task 的 16 又盖住 19 -> 电台卡在发射"的反序。
+        if (_ptt_on && _fw == UVK5_FW_CLASSIC && _pttlock &&
+            xSemaphoreTake(_pttlock, pdMS_TO_TICKS(5)) == pdTRUE) {
+            if (_ptt_on)
+                send_key(UVK5_KEY_PTT, false, false);   // hold 语义, 不加 click; 50ms 维持帧不参与 100ms 节流
+            xSemaphoreGive(_pttlock);
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -159,7 +209,28 @@ void RadioDriver::drain() {
     while (xQueueReceive(_rx_queue, &tmp, 0) == pdTRUE) {}
 }
 
-bool RadioDriver::send(uint16_t opcode, const uint8_t *params, size_t len) {
+// 写帧并维护 CAT 命令节奏。锁序固定: _tlock(仅 transact/grab_screen) -> _gap_lock -> _wlock。
+// paced=true 的普通命令 (按键/屏幕/EEPROM) 之间至少间隔 CAT_CMD_GAP_MS;
+// paced=false 的 PTT 维持帧/释放帧/清键帧只拿 _wlock, 不被 100ms 节流拖慢,
+// 也**不刷新** _last_cat_ms —— 否则 50ms 一次的 PTT 维持帧会让普通命令永远等不到
+// 100ms 空档 (发射期间按键被饿死), 松 PTT 的 19 也会被自己之前的 16 拖慢最多 100ms。
+bool RadioDriver::send_raw(const uint8_t *frame, size_t n, bool paced) {
+    if (_gap_lock && paced) xSemaphoreTake(_gap_lock, portMAX_DELAY);
+    if (_gap_lock && paced) {
+        uint32_t dt = millis() - _last_cat_ms;
+        if (dt < CAT_CMD_GAP_MS)
+            vTaskDelay(pdMS_TO_TICKS(CAT_CMD_GAP_MS - dt));
+    }
+    xSemaphoreTake(_wlock, portMAX_DELAY);
+    _serial->write(frame, n);
+    _serial->flush();
+    if (paced) _last_cat_ms = millis();   // 只有普通命令占用 100ms 节拍
+    xSemaphoreGive(_wlock);
+    if (_gap_lock && paced) xSemaphoreGive(_gap_lock);
+    return true;
+}
+
+bool RadioDriver::send(uint16_t opcode, const uint8_t *params, size_t len, bool paced) {
     if (!_ready || !_serial) {
         snprintf(_err, sizeof(_err), "串口未就绪");
         return false;
@@ -170,11 +241,7 @@ bool RadioDriver::send(uint16_t opcode, const uint8_t *params, size_t len) {
         snprintf(_err, sizeof(_err), "帧构建失败 op=0x%04X", opcode);
         return false;
     }
-    xSemaphoreTake(_wlock, portMAX_DELAY);
-    _serial->write(frame, n);
-    _serial->flush();
-    xSemaphoreGive(_wlock);
-    return true;
+    return send_raw(frame, n, paced);
 }
 
 bool RadioDriver::wait_frame(uint16_t opcode, uvk5_frame_t *out, uint32_t timeout_ms) {
@@ -215,11 +282,8 @@ bool RadioDriver::transact(uint16_t opcode, const uint8_t *params, size_t len,
     bool success = false;
     for (uint8_t attempt = 0; attempt < tries; attempt++) {
         uint32_t t0 = millis();
-        xSemaphoreTake(_wlock, portMAX_DELAY);
         drain();
-        _serial->write(frame, n);
-        _serial->flush();
-        xSemaphoreGive(_wlock);
+        send_raw(frame, n, true);
         bool ok = wait_frame(rep_opcode, rep, timeout_ms);
         if (ok) {
             if (attempt) Serial.printf("[uart] 重试成功 op=0x%04X (第%u次)\n",
@@ -243,15 +307,21 @@ bool RadioDriver::hello() {
     uint8_t p[4];
     size_t n = uvk5_params_hello(p, sizeof(p), _session);
     uvk5_frame_t rep;
+    // B3 CMD_0514 会清空固件侧 0x0803 差分基线 (gUVK5_HaveLast=false, app/uart.c:281);
+    // 保守起见只要发出 0x0514 就标记基线失效, 下一次抓屏强制 Diff=0 重建。
+    if (_ready && _serial) _screen_baseline_lost = true;
     return transact(UVK5_CMD_HELLO, p, n, UVK5_REP_HELLO, &rep, 800);
 }
 
 // 会话保活: 发一次 0x0514 但不等回包 (参考 QuanshengDock 的 SendHello —— 它也是
 // 发完即走, 随后立刻发 EEPROM 命令)。经典固件 CMD_0514 会把 _session 写入电台侧
 // Timestamp; CMD_051B/051D 校验 Timestamp 不符则静默丢弃。电台复位/失步后靠此自愈。
+// 注意 (B3 固件 app/uart.c:271-282): 0x0514 还会清空 0x0803/0xB5 去重基线并续期
+// 6 秒 SerialConfigInProgress, 因此只能用于连接/失败自愈, 不可每笔 EEPROM 都发。
 void RadioDriver::send_hello_ff() {
     uint8_t p[4];
     size_t n = uvk5_params_hello(p, sizeof(p), _session);
+    if (_ready && _serial) _screen_baseline_lost = true;
     send(UVK5_CMD_HELLO, p, n);
 }
 
@@ -273,6 +343,13 @@ int RadioDriver::detect_firmware() {
     for (int i = 0; i < 3; i++) {
         if (hello()) {
             _fw = UVK5_FW_CLASSIC;
+            // 建链清键, 与上游 QuanshengDock/Serial/Comms.cs:118-120 逐字节一致:
+            //   SendCommand(Packet.KeyPress, 13) -> 50ms -> SendCommand(Packet.KeyPress, 19)
+            // 两帧必须 paced=false: 默认 paced 会把 50ms 拉成 2×100ms (上游无命令节拍)。
+            send_key(UVK5_KEY_EXIT, false, false);
+            vTaskDelay(pdMS_TO_TICKS(50));
+            send_key(UVK5_KEY_INVALID, false, false);
+            Serial.println("[radio] 建链清键 13->50ms->19 (对齐上游 Comms.cs)");
             return _fw;
         }
         vTaskDelay(pdMS_TO_TICKS(150));
@@ -327,30 +404,34 @@ bool RadioDriver::exit_hw_control()  { return send(UVK5_CMD_HW_EXIT, nullptr, 0)
 /* ---------------- 发射 / 按键 ---------------- */
 
 bool RadioDriver::set_ptt(bool tx) {
-    // 方案 A: 经典 DOCK（nicsure/egzumer/losehu）用串口 CAT 按键模拟 PTT
-    // 不接物理 PTT 线。放宽判断，避免探测时序导致 PTT 路径被跳过
-    if (_fw == UVK5_FW_CLASSIC) {
+    // 经典 DOCK (nicsure/egzumer/losehu) 与 V3 都用 0x0801 按键模拟 PTT:
+    //   按下 = 16 (hold 语义, 不带 click), 随后 ptt_task 每 50ms 重发;
+    //   松开 = 19 (KEY_INVALID), paced=false 立即发 —— 电台要尽快回 RX。
+    //   对齐 QuanshengDock/Serial/PTT.cs:309,318 (DCD 一放开立即发 19)。
+    // _pttlock 序列化按下/释放与 ptt_task 的 16 维持帧, 防止 16 落到 19 之后
+    // 把电台重新按回发射 (hold 键没有自释放, 一旦反序会一直卡在 TX)。
+    // [v1.148] CAT 优先保护: set_ptt 由低优先级 WSS 任务(core0 prio2)调用, 16/19
+    // 双帧之间还有 10ms 休眠, 期间可能被别的任务抢占 -> 起发/回 RX 延迟。
+    // 进入时把调用任务临时提到 CAT 最高应用优先级(10), 退出前恢复原优先级。
+    TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    const UBaseType_t saved_prio = uxTaskPriorityGet(self);
+    const bool raised = (saved_prio < RADIO_CAT_PRIO);
+    if (raised) vTaskPrioritySet(self, RADIO_CAT_PRIO);
+    if (_fw == UVK5_FW_CLASSIC || (_fw != UVK5_FW_NONE && _ready)) {
+        if (_pttlock) xSemaphoreTake(_pttlock, portMAX_DELAY);
         _ptt_on = tx;
-        if (tx) {
-            send_key(UVK5_KEY_PTT);
-        } else {
-            send_key(UVK5_KEY_INVALID);
-        }
-        Serial.printf("[ptt] %s (CAT key %u)\n", tx ? "TX" : "RX",
-                      (unsigned)(tx ? UVK5_KEY_PTT : UVK5_KEY_INVALID));
-        return true;
-    }
-
-    // 鲁棒：已识别固件（非 NONE）且串口就绪，优先走 CAT 按键（LoseHu 常归类为经典系）
-    if (_fw != UVK5_FW_NONE && _ready) {
-        _ptt_on = tx;
-        if (tx) {
-            send_key(UVK5_KEY_PTT);
-        } else {
-            send_key(UVK5_KEY_INVALID);
-        }
+        _last_ptt_ms = millis();
+        // 首帧连发 2 次 (间隔 10ms): 电台 38400bps 串口若正处于上一帧 0x0803
+        // 尾段或 UART FIFO 抖动, 单帧容易被吞, 造成"按下没反应/延迟到松手才起发"。
+        // 两帧同键同 hold 语义, 幂等安全; 松开发 2 帧 19 同理确保清掉 gSimulateHold。
+        const uint8_t k = tx ? UVK5_KEY_PTT : UVK5_KEY_INVALID;
+        send_key(k, false, false);
+        vTaskDelay(pdMS_TO_TICKS(10));
+        if (_ptt_on == tx) send_key(k, false, false);
+        if (_pttlock) xSemaphoreGive(_pttlock);
         Serial.printf("[ptt] %s (CAT key %u, fw=%d)\n", tx ? "TX" : "RX",
-                      (unsigned)(tx ? UVK5_KEY_PTT : UVK5_KEY_INVALID), (int)_fw);
+                      (unsigned)k, (int)_fw);
+        if (raised) vTaskPrioritySet(self, saved_prio);
         return true;
     }
 
@@ -362,18 +443,36 @@ bool RadioDriver::set_ptt(bool tx) {
         pinMode(PTT_GPIO, INPUT);
     }
     _ptt_on = tx;
+    if (raised) vTaskPrioritySet(self, saved_prio);
     return true;
 }
 
-bool RadioDriver::send_key(uint8_t key) {
+bool RadioDriver::send_key(uint8_t key, bool click, bool paced) {
     if (_fw == UVK5_FW_NONE || !_ready) {
         snprintf(_err, sizeof(_err), "未识别到 DOCK 固件或串口未就绪");
         return false;
     }
-    // 经典 DOCK 家族（nicsure/egzumer/losehu）均使用 0x0801 CAT 按键格式
+    // 经典 DOCK 家族（nicsure/egzumer/losehu）均使用 0x0801 CAT 按键格式。
+    // bit5=click 是上游 CMD_0801 原生支持的单帧自释放, 普通键一律置位;
+    // PTT 与 KEY_INVALID 不带此位, 保持 hold / 清键语义。
+    // 注: 参考 A 主机发 2 字节 (Key,Pad), 参考 B 发 1 字节 (Key); 固件结构体是
+    //     {Key,Pad,Timestamp:u32}, 本机按结构体补全 6 字节 (固件只读 Key)。
+    uint8_t wire = key;
+    if (click && key != UVK5_KEY_INVALID)
+        wire |= UVK5_KEY_CLICK;
+    // 电台回复 0x0803 时在关中断里逐字节阻塞发送 (app/uart.c UART_Send), 期间写入
+    // 串口的按键帧会因 MCU 取不到 RX 数据而丢字节。典型差分包只有几十字节 (~16ms),
+    // 但切菜单等大改动可达数百字节; 普通按键等这帧回复收完再写 (与 grab_screen
+    // 超时一致, 最多 1.2s)。PTT 维持/释放帧 (paced=false) 不等, 保住 50ms 节拍。
+    if (paced && _screen_inflight) {
+        uint32_t t0 = millis();
+        while (_screen_inflight && _ready &&
+               (uint32_t)(millis() - t0) < 1200)
+            vTaskDelay(pdMS_TO_TICKS(2));
+    }
     uint8_t p[6];
-    size_t n = uvk5_params_key(p, sizeof(p), key, _session);
-    return send(UVK5_CMD_KEY, p, n);
+    size_t n = uvk5_params_key(p, sizeof(p), wire, _session);
+    return send(UVK5_CMD_KEY, p, n, paced);
 }
 
 bool RadioDriver::post_key(uint8_t key) {
@@ -384,57 +483,68 @@ bool RadioDriver::post_key(uint8_t key) {
         uint8_t drop;
         xQueueReceive(_key_q, &drop, 0);
         xQueueSend(_key_q, &k, 0);
+        _key_qdrop++;
     }
+    _key_in++;
+    _last_key_activity_ms = millis();
+    Serial.printf("[key] in k=%u n=%lu qdrop=%lu t=%lu\n", (unsigned)key,
+                  (unsigned long)_key_in, (unsigned long)_key_qdrop,
+                  (unsigned long)millis());
     return true;
 }
 
-// 按键串行发送任务。
-// 电台固件侧的消费节奏 (losehu 0.13.2 源码实证):
-//   app.c CheckKeys 每 10ms 调 KEYBOARD_Poll; 按下/松开各需约 4 次同值采样
-//   才注册 (key_debounce_10ms), 换值立即重置消抖;
-//   keyboard.c gSimulateKey 单帧强制返回 6 次 (60ms) 后才回落 gSimulateHold。
-// 若两次"按下"之间固件始终没采到 INVALID (快速连按的 press/release 帧挤在一起,
-// 或 WS 突发把帧压成一串), 固件把它们并成一次长按 —— 中间的按键全部丢失。
-// 因此统一定速并排队: 按下 -> 保持 KEY_HOLD_MS -> 释放 -> 间隔够了才发下一按下。
-// PTT (set_ptt/ptt_task) 直发 send_key, 不经过这里 (要求零延迟)。
+void RadioDriver::cancel_held_key() {
+    // 直发 KEY_INVALID (只拿毫秒级 _wlock), 不排 key_q: WSS 断链/OTA 急停时
+    // 必须立即清掉电台侧 gSimulateKey/gSimulateHold 卡键。paced=false 不排队。
+    // 同时在 _pttlock 内清 _ptt_on, 防止 ptt_task 50ms 后再发 16 把 19 盖掉。
+    if (!_ready || _ota_quiet) return;
+    if (_pttlock) xSemaphoreTake(_pttlock, portMAX_DELAY);
+    _ptt_on = false;
+    _last_ptt_ms = millis();
+    send_key(UVK5_KEY_INVALID, false, false);
+    if (_pttlock) xSemaphoreGive(_pttlock);
+}
+
+// 按键串行发送任务: 每个普通键只发一帧 0x0801 (key|CLICK, 6-poll 自释放),
+// 不再等 200ms 补发 19 —— 两个参考主机都不用 "click+19" 组合, 而 B3 的 19
+// 会立刻清 gSimulateKey (见文件头注释与审计报告 P0-3)。
+// PTT (set_ptt/ptt_task) 直发 send_key(..., false), 不经过这里 (要求零延迟)。
 void RadioDriver::key_task_entry(void *arg) {
     static_cast<RadioDriver *>(arg)->key_task();
 }
 
 void RadioDriver::key_task() {
     uint32_t last_press = 0;    // 最近一次按下帧的发送时刻
-    uint32_t press_gate = 0;    // 下一按下帧允许发送的最早时刻
-    bool held = false;          // 已发按下帧、尚未发释放帧
-
-    auto do_release = [&]() {
-        uint32_t h = millis() - last_press;
-        if (h < KEY_HOLD_MS) vTaskDelay(pdMS_TO_TICKS(KEY_HOLD_MS - h));
-        send_key(UVK5_KEY_INVALID);
-        held = false;
-        // 下一按下: 既要距本按下帧 >= KEY_MIN_GAP_MS, 也要距释放帧 >= KEY_RELEASE_GAP_MS
-        // (释放帧发出后固件还需连续采到几次 INVALID 才算松开)
-        uint32_t g1 = last_press + KEY_MIN_GAP_MS;
-        uint32_t g2 = millis() + KEY_RELEASE_GAP_MS;
-        press_gate = (g1 > g2) ? g1 : g2;
-    };
-
     while (_ready) {
-        uint8_t k;
-        if (xQueueReceive(_key_q, &k, pdMS_TO_TICKS(20)) != pdTRUE) {
-            // 兜底: 按住超时自动释放 (浏览器异常丢失 STOP 时防卡键)
-            if (held && millis() - last_press >= KEY_STUCK_MS) do_release();
+        if (_ota_quiet) {
+            xQueueReset(_key_q);
+            vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
+        uint8_t k;
+        if (xQueueReceive(_key_q, &k, pdMS_TO_TICKS(20)) != pdTRUE) continue;
         if (k == UVK5_KEY_INVALID) {
-            if (!held) continue;            // 冗余 STOP: 跳过
-            do_release();
-        } else {
-            if (held) do_release();         // 上一按键未等到 STOP: 先补释放
-            uint32_t now = millis();
-            if (now < press_gate) vTaskDelay(pdMS_TO_TICKS(press_gate - now));
-            if (!send_key(k)) continue;     // 固件未识别/未连接: 不进入按下态
+            // 仅旧版前端 pointerup 仍可能发 19: click 单帧已自释放, 直接当清键处理
+            cancel_held_key();
+            continue;
+        }
+        uint32_t now = millis();
+        uint32_t dt = now - last_press;
+        if (last_press && dt < KEY_MIN_GAP_MS)
+            vTaskDelay(pdMS_TO_TICKS(KEY_MIN_GAP_MS - dt));
+        if (send_key(k, true)) {        // 单帧: click 位自释放 (gSimulateHold=INVALID)
+            _key_tx++;
             last_press = millis();
-            held = true;
+            _last_key_activity_ms = last_press;
+            Serial.printf("[key] tx k=%u n=%lu t=%lu\n", (unsigned)k,
+                          (unsigned long)_key_tx, (unsigned long)millis());
+            // 键真正发出后才安排一次差分抓屏 (参考 B: KeyPress -> sleep -> GetScreen(1));
+            // 不能在 WS 收到命令时就算时刻 —— 按键要排队 + 等 CAT 节拍, 会抓早拿到旧画面。
+            app_screen_request_delta(KEY_SCREEN_DELAY_MS);
+        } else {
+            _key_txfail++;
+            Serial.printf("[key] txfail k=%u n=%lu t=%lu\n", (unsigned)k,
+                          (unsigned long)_key_txfail, (unsigned long)millis());
         }
     }
     vTaskDelete(nullptr);
@@ -447,6 +557,8 @@ void RadioDriver::key_task() {
 // line 0 = gStatusLine (顶行), line 1..7 = gFrameBuffer[0..6]。
 void RadioDriver::handle_screen_frame(const uint8_t *data, size_t len) {
     if (!data || len < 1) return;
+    _screen_last_diff = data[0];
+    _screen_last_cols = (len > 1) ? (uint16_t)((len - 1) / 3) : 0;
     if (data[0] == 0) memset(_lcd, 0, sizeof(_lcd));   // 全量帧: 先清屏再套用
     const uint8_t *g = data + 1;
     size_t n = (len - 1) / 3;
@@ -474,14 +586,22 @@ bool RadioDriver::grab_screen(bool diff) {
     if (_screen_sem) {
         while (xSemaphoreTake(_screen_sem, 0) == pdTRUE) {}   // 清旧信号
     }
+    // 固件差分基线已被 0x0514 清空时禁止 Diff=1: B3 build_screen_reply 在
+    // gUVK5_HaveLast=false 且 Diff=1 时会把 1024 列原样全发 (最大 3077B, 38400
+    // 下 ~0.8s, 且固件是在关中断里发完 → 期间到达的按键帧会溢出丢失)。
+    if (_screen_baseline_lost) diff = false;
     uint8_t p = diff ? 1 : 0;
+    _screen_inflight = true;
     bool ok = send(UVK5_CMD_SCREEN, &p, 1);
-    // 屏幕帧由 rx_task 解码后给信号; 典型 <200ms, 超时放宽到 2s
+    // 屏幕帧由 rx_task 解码后给信号; 全量帧实测 267~840ms, 增量 ~16ms,
+    // 超时 2s→1.2s: 超时过长会让 _tlock 与轮询/按键队列一起滞留。
     if (ok && _screen_sem &&
-        xSemaphoreTake(_screen_sem, pdMS_TO_TICKS(2000)) != pdTRUE) {
+        xSemaphoreTake(_screen_sem, pdMS_TO_TICKS(1200)) != pdTRUE) {
         snprintf(_err, sizeof(_err), "屏幕转储超时");
         ok = false;
     }
+    _screen_inflight = false;
+    if (ok) _screen_baseline_lost = false;   // 收到一帧, 固件基线已与 _lcd 对齐
     xSemaphoreGive(_tlock);
     return ok;
 }
@@ -501,7 +621,7 @@ size_t RadioDriver::screen_snapshot(uint8_t *out, size_t cap) {
 bool RadioDriver::set_vfo(uint32_t rx_hz, uint32_t offset_hz, uint16_t ctcss_tenths,
                           uint8_t dir, bool narrow, uint8_t power) {
     if (_fw != UVK5_FW_V3) {
-        snprintf(_err, sizeof(_err), "串口设频需 V3 固件 (0x0873); 经典固件请用硬件/按键");
+        snprintf(_err, sizeof(_err), "串口设频需 V3 固件 (0x0873); 经典固件请用硬件面板数字键");
         return false;
     }
     uint8_t p[13];
@@ -562,11 +682,18 @@ bool RadioDriver::read_eeprom(uint16_t addr, uint8_t *out, size_t len) {
     uint8_t p[8];
     size_t n = uvk5_params_eeprom_read(p, sizeof(p), addr, (uint8_t)len, _session);
     uvk5_frame_t rep;
-    // 每次尝试前先保活会话 (参考 QuanshengDock: 每个 EEPROM 操作前都 SendHello),
-    // 否则电台侧 Timestamp 一旦失配, 后续读全部静默失败 (即"第一次成后面全败")。
+    // 参考 A (QuanshengDock ChannelStatics.cs): 会话只建立一次, 批量读写前不逐笔
+    // 重发 0x0514。B3 固件每收到一次 0x0514 都会: 把 6s PTT 屏蔽倒计时
+    // (SerialConfigInProgress) 续满、关背光、并清空 0x0803/0xB5 去重基线
+    // (app/uart.c:271-282) —— 这正是"读 VFO 后下一次增量抓屏必成 3077B 最大帧"
+    // 和"每笔 EEPROM 都拖 6 秒禁发窗口"的来源。
+    // 仅当上一笔失败 (电台复位/失步导致 Timestamp 失配, 固件会静默丢包)
+    // 才在重试前补发一次 0x0514 自愈。
     for (uint8_t attempt = 0; attempt < 3; attempt++) {
-        send_hello_ff();
-        vTaskDelay(pdMS_TO_TICKS(5));
+        if (attempt > 0) {               // 首次尝试复用连接/探测建立的会话
+            send_hello_ff();
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
         if (!transact(UVK5_CMD_EEPROM_READ, p, n, UVK5_REP_EEPROM_READ, &rep, 800))
             continue;
         // 回复: [offset:u16][size:u8][pad:u8][data...]
@@ -614,8 +741,10 @@ bool RadioDriver::write_eeprom(uint16_t addr, const uint8_t *data, size_t len) {
     if (!n) return false;
     uvk5_frame_t rep;
     for (uint8_t attempt = 0; attempt < 3; attempt++) {
-        send_hello_ff();
-        vTaskDelay(pdMS_TO_TICKS(5));
+        if (attempt > 0) {               // 同 read_eeprom: 只在失败重试时补会话
+            send_hello_ff();
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
         if (transact(UVK5_CMD_EEPROM_WRITE, p, n, UVK5_REP_EEPROM_WRITE, &rep, 1000))
             return true;
     }

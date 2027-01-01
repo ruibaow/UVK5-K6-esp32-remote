@@ -65,11 +65,11 @@
 <body>
 <header>
   <h1>硬件接线图文指南</h1>
-  <p>ESP32-S3 N16R8 + ES8388 音频模块 + UV-K5 / K6 / K1（需刷 CAT 固件）· 适用固件 v1.113</p>
+  <p>ESP32-S3 N16R8 + ES8388 音频模块 + UV-K5 / K6 / K1（需刷 CAT 固件）· 适用固件 v1.148</p>
   <div class="badges">
     <span class="badge">免拆机 · K 头接线</span>
     <span class="badge">四组线：CAT（含 PTT）/ I2S / 模拟音频 / 共地</span>
-    <span class="badge">引脚以 platformio.ini 为准</span>
+    <span class="badge">RX 已改直连：不串电容、不加变压器；TX 保留 1µF</span>
   </div>
 </header>
 
@@ -129,7 +129,7 @@
     <path d="M310 470 C400 492 560 492 640 470" fill="none" stroke="#ea580c" stroke-width="2.5" marker-end="url(#ar)"/>
     <rect x="386" y="452" width="196" height="42" rx="8" fill="#fff" stroke="#ea580c"/>
     <text x="484" y="469" text-anchor="middle" font-size="12" font-weight="700" fill="#ea580c">音频两路（经 K 头）</text>
-    <text x="484" y="486" text-anchor="middle" font-size="11" fill="#475569">AF 隔直进 LIN2　MIC 隔直出 LOUT2</text>
+    <text x="484" y="486" text-anchor="middle" font-size="11" fill="#475569">AF 直连 LIN2　MIC 隔直出 LOUT2</text>
   </svg>
   <div class="legend">
     <span><i style="background:#7c3aed"></i>I2C 控制</span>
@@ -157,8 +157,8 @@
   <text x="226" y="76" font-size="14" font-weight="600" fill="#1e293b">AF 音频输出（电台 → S3）</text>
   <text x="226" y="96" font-size="12" fill="#64748b">听电台的声音从这根出来</text>
   <text x="478" y="86" text-anchor="middle" font-size="20" fill="#94a3b8">→</text>
-  <text x="500" y="76" font-size="13.5" font-weight="700" fill="#1d4ed8">串 1µF → ES8388 LIN2/RIN2</text>
-  <text x="500" y="96" font-size="12" fill="#475569">即板载 3.5mm 音频输入座（LINE IN），不用焊芯片脚</text>
+  <text x="500" y="76" font-size="13.5" font-weight="700" fill="#1d4ed8">直连 → ES8388 LIN2/RIN2</text>
+  <text x="500" y="96" font-size="12" fill="#475569">不串电容、不加变压器；即板载 3.5mm LINE IN 座，不用焊芯片脚</text>
 
   <rect x="40" y="114" width="840" height="60" rx="10" fill="#fbfdff" stroke="#dbe4ee"/>
   <rect x="52" y="124" width="158" height="40" rx="8" fill="#ecfdf5" stroke="#059669"/>
@@ -235,7 +235,7 @@
   <table>
     <tr><th>功能</th><th>ES8388 模块脚</th><th>ESP32-S3 GPIO</th><th>说明</th></tr>
     <tr><td>I2C 控制</td><td>SDA / SCL</td><td><b>14 / 13</b></td><td>模块 I2C 地址实测 0x10</td></tr>
-    <tr><td>I2S 时钟</td><td>MCK / BCK / WS</td><td><b>12 / 11 / 9</b></td><td>MCLK = 2.048MHz（8kHz×256）</td></tr>
+    <tr><td>I2S 时钟</td><td>MCK / BCK / WS</td><td><b>12 / 11 / 9</b></td><td>MCLK = 12.288MHz（48kHz×256）</td></tr>
     <tr><td>I2S <b>发送</b></td><td>数据<b>输入</b>脚（模块 DIN / DI）</td><td><b>GPIO10</b></td><td>S3 DOUT → 模块输入</td></tr>
     <tr><td>I2S <b>接收</b></td><td>数据<b>输出</b>脚（模块 DOUT / DO）</td><td><b>GPIO46</b></td><td>S3 DIN ← 模块输出</td></tr>
     <tr><td>功放使能</td><td>PEN（NS4150B）</td><td><b>GPIO3</b></td><td>高电平开启</td></tr>
@@ -257,7 +257,7 @@
 
 <div class="card">
   <h2><span class="n">4</span>音频怎么走：两条链路</h2>
-  <p class="lead">音频不接 ESP32 内置 ADC/DAC，全部走 ES8388 codec，8kHz / 20ms / 16bit PCM。看清"听电台"和"对电台说话"是两条独立的路。</p>
+  <p class="lead">音频不接 ESP32 内置 ADC/DAC，全部走 ES8388 codec，全链 48kHz / 20ms；语音主路 Opus，WebRTC 没连上时回退 WSS PCM。看清"听电台"和"对电台说话"是两条独立的路。</p>
   <svg viewBox="0 0 900 300" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,PingFang SC,Microsoft YaHei,sans-serif">
     <defs>
       <marker id="arrx" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L9,3 L0,6 Z" fill="#2563eb"/></marker>
@@ -270,7 +270,7 @@
       <text x="85" y="76" font-weight="700" fill="#1d4ed8">电台 K 头</text><text x="85" y="96" fill="#475569">AF 音频输出</text>
 
       <rect x="176" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
-      <text x="237" y="76" font-weight="700" fill="#1d4ed8">隔直电容</text><text x="237" y="96" fill="#475569">1µF</text>
+      <text x="237" y="76" font-weight="700" fill="#1d4ed8">直连</text><text x="237" y="96" fill="#475569">无电容</text>
 
       <rect x="328" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
       <text x="389" y="76" font-weight="700" fill="#1d4ed8">ES8388</text><text x="389" y="96" fill="#475569">LIN2/RIN2 输入（LINE IN 座）</text>
@@ -279,10 +279,10 @@
       <text x="541" y="76" font-weight="700" fill="#1d4ed8">I2S → S3</text><text x="541" y="96" fill="#475569">16bit PCM 抓帧</text>
 
       <rect x="632" y="52" width="122" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
-      <text x="693" y="76" font-weight="700" fill="#1d4ed8">WSS 推送</text><text x="693" y="96" fill="#475569">321B / 帧</text>
+      <text x="693" y="76" font-weight="700" fill="#1d4ed8">WebRTC / Opus</text><text x="693" y="96" fill="#475569">48kHz · 回退 WSS</text>
 
       <rect x="784" y="52" width="92" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
-      <text x="830" y="76" font-weight="700" fill="#1d4ed8">浏览器</text><text x="830" y="96" fill="#475569">WebAudio</text>
+      <text x="830" y="76" font-weight="700" fill="#1d4ed8">浏览器 / App</text><text x="830" y="96" fill="#475569">WebRTC</text>
     </g>
     <g stroke="#2563eb" stroke-width="2.5" marker-end="url(#arrx)">
       <line x1="146" y1="81" x2="174" y2="81"/><line x1="298" y1="81" x2="326" y2="81"/>
@@ -297,7 +297,7 @@
       <text x="85" y="218" font-weight="700" fill="#c2410c">浏览器麦克风</text><text x="85" y="238" fill="#475569">AudioWorklet</text>
 
       <rect x="176" y="194" width="122" height="58" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
-      <text x="237" y="218" font-weight="700" fill="#c2410c">WSS 接收</text><text x="237" y="238" fill="#475569">321B / 帧</text>
+      <text x="237" y="218" font-weight="700" fill="#c2410c">WebRTC / Opus</text><text x="237" y="238" fill="#475569">48kHz 上行</text>
 
       <rect x="328" y="194" width="122" height="58" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
       <text x="389" y="218" font-weight="700" fill="#c2410c">S3 → I2S</text><text x="389" y="238" fill="#475569">PCM 直出</text>
@@ -320,17 +320,12 @@
     <rect x="24" y="272" width="852" height="24" rx="6" fill="#f1f5f9"/>
     <text x="450" y="288" text-anchor="middle" font-size="12" fill="#475569">板载 NS4150B 功放接在 LOUT2/ROUT2 上，只服务 TX / 本地喇叭，<tspan font-weight="700" fill="#334155">不在 RX 链路上</tspan>。</text>
   </svg>
-  <div class="note">RX 增益由 WebUI 滑块 1~20 调节，默认 8。</div>
+  <div class="note">RX 增益由 WebUI 滑块 0~2 调节，默认 0.8。</div>
 
   <div style="margin-top:14px;padding:12px 14px;background:#f0fdf4;border:1px solid #86efac;border-radius:10px">
-    <div style="font-weight:700;color:#166534;margin-bottom:6px">可选加装：RX 一路的音频隔离变压器（解决接收噪声）</div>
-    <p style="margin:6px 0;color:#334155;font-size:13px">实测现象：K 头插耳机直听很干净，但经 ES8388 采集有明显噪声——噪声沿 AF 信号线进入。在 <b>RX 这一路</b>串一个 1:1 音频隔离变压器（如 ED8）后噪声消除。<b>TX 一路不用加</b>（一直正常，没有这个症状）。隔离变压器只断音频信号的直流/共模通路，1µF 隔直电容照旧保留。</p>
-    <pre style="margin:8px 0;padding:10px 12px;background:#fff;border:1px dashed #86efac;border-radius:8px;font-size:12.5px;line-height:1.7;overflow-x:auto">信号进：  电台 K头 2.5mm 尖端 Tip（AF 输出）─[1µF 隔直]─ 隔离变压器「初级」脚①
-信号出：  隔离变压器「次级」脚④ ───────────────► ES8388 LINE IN（板载 3.5mm 座 LIN2/RIN2）
-公共端：  初级脚② + 次级脚③ 两脚短接 ───────────► 唯一的 GND（K头 2.5mm 底套 Sleeve）
-          └ 这根 GND 同时给串口 TXD/RXD 做电平参考、给音频做回流，全系统只有这一根地</pre>
-    <p style="margin:6px 0;color:#334155;font-size:13px">一句话记法：<b>初级、次级各取一个脚短接连到那根 GND；初级剩下的脚接 2.5mm tip（经 1µF），次级剩下的脚接 LINE IN</b>。</p>
-    <p style="margin:6px 0;color:#b91c1c;font-weight:700">⚠ GND 从头到尾只有一根——就是 K 头 2.5mm 底套 Sleeve 那根，它同时给串口做电平参考、给音频做回流。不要再画出"串口地"和"音频地"两根地，也不要给 GND 串隔直电容。</p>
+    <div style="font-weight:700;color:#166534;margin-bottom:6px">RX 这一路：直连，不串电容也不加变压器</div>
+    <p style="margin:6px 0;color:#334155;font-size:13px">AF 线上的 3.9V 直流是电台音频输出级的静态工作点。串 1µF 会切断这条直流通路，工作点漂移，波形正负不对称、破音；变压器次级过直流会让铁芯饱和，电平掉 30dB。多轮抓波形对比下来，直连声音最干净。</p>
+    <p style="margin:6px 0;color:#334155;font-size:13px">接法：<b>K 头 2.5mm 尖端 Tip（AF）→ ES8388 LINE IN（LIN2/RIN2）</b>，中间不放元件。GND 仍只有 2.5mm 底套那一根。TX 一路的 1µF 隔直保留。<br>担心误接可在直连线里串 1k~2.2kΩ 限流电阻，不隔直、不影响声音。</p>
   </div>
 </div>
 
@@ -339,7 +334,7 @@
   <ol class="steps">
     <li><b>先接串口三根线：</b>GND + GPIO4 + GPIO5。上电看串口日志是否出现 <code>[radio] 固件: 经典 DOCK...</code>，确认电台识别成功。</li>
     <li><b>再接 ES8388：</b>I2C（14/13）+ I2S（12/11/9/10/46）+ 5V/GND + PEN=GPIO3。开机串口应打印 <code>chip id=0x83 0x89</code>，表示 codec 识别成功。</li>
-    <li><b>最后接音频：</b>AF 经 1µF 隔直进 LIN2/RIN2（<b>RX 若加隔离变压器，按第 4 节接法串在 1µF 之后</b>）；LOUT2/ROUT2 经 1µF 隔直进 MIC（TX 一路不用加隔离器）。</li>
+    <li><b>最后接音频：</b>AF 直连进 LIN2/RIN2（不串电容、不加变压器）；LOUT2/ROUT2 经 1µF 隔直进 MIC。</li>
     <li><b>整机验证：</b>进 WebUI 调 RX 增益滑块、按 PTT 实测双向语音，看屏幕镜像是否正常刷新。</li>
   </ol>
 </div>
@@ -350,7 +345,7 @@
     <tr><th>现象</th><th>最可能的原因 / 排查</th></tr>
     <tr><td>网页显示"未连接"</td><td>串口 TX/RX 接反、没共地、电台没开机、电台固件不是经典 DOCK</td></tr>
     <tr><td>识别不到 ES8388</td><td>I2C 接线错、模块 VCC 没接 5V、SDA/SCL 接反</td></tr>
-    <tr><td>听不到电台声音</td><td>隔直电容没接、ES8388 LIN2/RIN2 接错、RX 增益太低、<b>I2S DIN/DOUT 交叉接反（见第 3 节提示）</b></td></tr>
+    <tr><td>听不到电台声音</td><td>ES8388 LIN2/RIN2 接错、RX 增益太低、AF 线中间串了电容或变压器、<b>I2S DIN/DOUT 交叉接反（见第 3 节提示）</b></td></tr>
     <tr><td>说话电台不出声</td><td>MIC 隔直电容没接、3.5mm 中环接错、功放 PEN 未使能</td></tr>
     <tr><td>按 PTT 不发射</td><td>PTT 走串口 CAT 命令 <code>0x0801</code>，需电台固件为经典 DOCK</td></tr>
     <tr><td>串口乱码 / 无响应</td><td>部分 UV-K5 批次是单线半双工串口，可把 GPIO5 从 3.5mm 底套改接 2.5mm 中环（与 GPIO4 同节点），固件两种都支持</td></tr>
@@ -358,7 +353,7 @@
 </div>
 
 <footer>
-  UV-K5/K6/K1 远程控制器 · 硬件接线图文指南 · 适用固件 v1.113<br>
+  UV-K5/K6/K1 远程控制器 · 硬件接线图文指南 · 适用固件 v1.148<br>
   引脚依据：<code>firmware_source/platformio.ini</code> 与 <code>firmware_source/src/audio_io_s3.cpp</code> · 文字版见 <code>接线指南.md</code>
 </footer>
 

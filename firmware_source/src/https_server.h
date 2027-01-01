@@ -30,3 +30,10 @@ void https_tls_arena_hold();
 void tls_ws_send_text_all(const char *json);
 void tls_ws_send_bin_all(const uint8_t *data, size_t len);
 bool tls_ws_has_clients();
+/* v1.144: WSS 音频回退 (WebRTC 归属会话跳过) 与是否存在回退会话 */
+void tls_ws_send_audio_all(const uint8_t *data, size_t len);
+bool tls_ws_has_audio_client(void);
+
+// [v1.120] OTA 期间暂停 TLS 监听与 WSS 广播, 立即释放排队连接与 WSS 会话,
+// 把紧张的 internal RAM 全部让给 Flash 擦写。
+void https_server_set_paused(bool on);

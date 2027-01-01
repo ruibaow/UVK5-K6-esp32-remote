@@ -1,0 +1,11 @@
+{
+  "name": "SpeexDSP",
+  "version": "1.0.0",
+  "description": "Minimal SpeexDSP preprocessor (AGC + noise suppression) for ESP32-S3, 8kHz float build.",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src"
+  },
+  "frameworks": "arduino",
+  "platforms": "espressif32"
+}

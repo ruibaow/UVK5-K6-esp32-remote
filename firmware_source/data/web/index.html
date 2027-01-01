@@ -121,12 +121,31 @@ body::after {
   border-radius:10px; border:1px solid var(--glass-border);
 }
 .ptt-mode-label { font-size:12px; font-weight:600; color:var(--text2); flex:1; }
+/* 点动/自锁选中态强区分: 圆点 + 颜色语义(蓝=点动, 橙=自锁持续发射) */
 .ptt-mode-btn {
-  padding:4px 12px; font-size:12px; font-weight:600;
-  border:1px solid var(--glass-border); border-radius:12px;
-  background:rgba(255,255,255,0.6); color:var(--text2); cursor:pointer;
+  position:relative; padding:5px 12px; font-size:12px; font-weight:500;
+  border:1px solid rgba(120,150,180,0.35); border-radius:12px;
+  background:rgba(255,255,255,0.35); color:var(--text3); cursor:pointer;
+  transition:background .15s, color .15s, box-shadow .15s, border-color .15s;
 }
-.ptt-mode-btn.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+.ptt-mode-btn::before {
+  content:""; display:inline-block; width:7px; height:7px; border-radius:50%;
+  margin-right:5px; vertical-align:1px; background:rgba(120,150,180,0.35);
+}
+.ptt-mode-btn.active {
+  font-weight:700; color:#fff; border-width:2px;
+}
+.ptt-mode-btn.active::before {
+  background:#fff; box-shadow:0 0 0 2px rgba(255,255,255,0.35);
+}
+.ptt-mode-btn[data-m="hold"].active {
+  background:linear-gradient(135deg,#1a7fcb,#0a5fa0); border-color:#0a5fa0;
+  box-shadow:0 2px 12px rgba(26,127,203,0.36);
+}
+.ptt-mode-btn[data-m="tap"].active {
+  background:linear-gradient(135deg,#f07a2a,#d94a1e); border-color:#c43d16;
+  box-shadow:0 2px 12px rgba(224,74,30,0.38);
+}
 .ptt-status { font-size:11px; font-weight:700; padding:4px 10px; border-radius:12px; flex:1; text-align:center; }
 .ptt-status.tx { background:#e03535; color:#fff; }
 .ptt-status.rx { background:#0ea371; color:#fff; }
@@ -243,7 +262,6 @@ body::after {
   border-radius:50%; animation:lcdSpin 0.9s linear infinite;
 }
 @keyframes lcdSpin { to { transform:rotate(360deg); } }
-
 /* ===================== 实体键盘模拟 ===================== */
 .radio-body { display:flex; gap:10px; margin-bottom:13px; }
 .side-col { display:flex; flex-direction:column; gap:8px; width:88px; flex:0 0 88px; }
@@ -287,6 +305,49 @@ body::after {
 .key .kf { position:absolute; left:2px; right:2px; bottom:4px; font-size:9px; color:var(--text3); letter-spacing:0.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .key.pressed { transform:scale(0.92); background:rgba(26,127,203,0.18); }
 .key.nav .kn { font-size:15px; color:var(--text); }
+/* [v1.119] 静噪源头门控开关 */
+.sqgate-control { display:flex; align-items:center; gap:8px; margin-top:12px; padding:8px 12px; border:1px solid var(--glass-border); border-radius:12px; background:var(--glass-bg2); }
+.sqgate-label { font-size:12px; font-weight:600; color:var(--text2); white-space:nowrap; }
+.sq-toggle { position:relative; width:40px; height:22px; flex:0 0 40px; display:inline-block; }
+.sq-toggle input { opacity:0; width:0; height:0; position:absolute; }
+.sq-toggle .sq-track { position:absolute; inset:0; border-radius:22px; background:rgba(122,154,186,0.35); transition:background .15s; cursor:pointer; }
+.sq-toggle .sq-track::after { content:''; position:absolute; width:16px; height:16px; left:3px; top:3px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,0.2); transition:transform .15s; }
+.sq-toggle input:checked + .sq-track { background:var(--accent); }
+.sq-toggle input:checked + .sq-track::after { transform:translateX(18px); }
+.sqgate-state { font-size:11px; color:var(--text3); margin-left:auto; text-align:right; line-height:1.4; }
+.sqgate-state b { color:var(--accent2); }
+
+/* APRS-IS 定位上报按钮 + 图形化面板 */
+.aprs-menu-btn { width:100%; margin-top:12px; padding:11px 14px; display:flex; align-items:center; gap:8px; border:1px solid #b8d0ea; border-radius:12px; background:linear-gradient(135deg,rgba(255,255,255,0.78),rgba(220,238,255,0.7)); color:var(--accent2); font-size:14px; font-weight:700; cursor:pointer; }
+.aprs-menu-btn:active { transform:scale(0.99); }
+.aprs-badge { font-size:11px; padding:2px 8px; border-radius:10px; background:rgba(122,154,186,0.2); color:var(--text3); font-weight:600; }
+.aprs-badge.on { background:var(--ok); color:#fff; }
+.aprs-stat { font-size:11px; color:var(--text3); margin-left:auto; font-weight:500; }
+.aprs-overlay { position:fixed; inset:0; z-index:10001; background:rgba(10,40,70,0.62); display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; }
+.aprs-sheet { width:100%; max-width:440px; max-height:90vh; overflow-y:auto; padding:16px; border-radius:20px; border:1px solid rgba(255,255,255,0.7); background:rgba(248,252,255,0.96); box-shadow:0 8px 32px rgba(80,120,200,0.22); box-sizing:border-box; }
+.aprs-sheet-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+.aprs-sheet-head h2 { margin:0; font-size:17px; color:#0a5fa0; }
+.aprs-close { width:30px; height:30px; border:1px solid #b8d0ea; border-radius:50%; background:rgba(255,255,255,0.8); color:#0a5fa0; font-size:18px; line-height:1; cursor:pointer; }
+.aprs-title { font-size:12px; font-weight:700; color:var(--accent2); margin:12px 0 4px; }
+.aprs-form-row { display:flex; gap:6px; align-items:center; margin-top:7px; }
+.aprs-form-row label { font-size:12px; color:var(--text2); white-space:nowrap; }
+.aprs-form-row input[type=text], .aprs-form-row input[type=number], .aprs-form-row select { flex:1; min-width:0; padding:7px 8px; font-size:12px; border:1px solid var(--glass-border); border-radius:8px; background:rgba(255,255,255,0.85); color:var(--text); box-sizing:border-box; }
+.aprs-form-row .aprs-mini { flex:0 0 auto; width:64px; }
+.aprs-form-row button { padding:7px 10px; font-size:12px; font-weight:600; border:1px solid #b8d0ea; border-radius:8px; background:rgba(255,255,255,0.8); color:var(--accent2); cursor:pointer; white-space:nowrap; }
+.aprs-sym-current { display:flex; align-items:center; gap:10px; padding:7px 10px; margin-top:6px; border:1px solid var(--glass-border); border-radius:10px; background:rgba(255,255,255,0.8); }
+.aprs-sym-current img { width:32px; height:32px; flex:0 0 32px; }
+.aprs-sym-current-txt { font-size:13px; color:var(--text2); }
+.aprs-sym-current-txt b { color:var(--text); font-weight:700; }
+.sym-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:6px; }
+.sym-btn { display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 2px; border:1px solid var(--glass-border); border-radius:10px; background:rgba(255,255,255,0.7); cursor:pointer; }
+.sym-btn .sym-ico { width:28px; height:28px; object-fit:contain; }
+.sym-btn .sym-name { font-size:10px; color:var(--text3); }
+.sym-btn.active { border-color:var(--accent); background:rgba(26,127,203,0.14); box-shadow:inset 0 0 0 1px var(--accent); }
+.aprs-preview { margin-top:8px; padding:7px 8px; border-radius:8px; background:rgba(26,127,203,0.08); border:1px dashed #b8d0ea; font:11px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--text2); word-break:break-all; }
+.aprs-actions { display:flex; gap:6px; margin-top:12px; }
+.aprs-actions button { flex:1; padding:9px; font-size:13px; font-weight:700; border:1px solid #b8d0ea; border-radius:10px; background:rgba(255,255,255,0.85); color:var(--accent2); cursor:pointer; }
+.aprs-actions button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+.aprs-hint { font-size:10px; color:var(--text3); margin-top:5px; line-height:1.5; }
 </style>
 </head>
 <body>
@@ -351,6 +412,95 @@ body::after {
       <span class="gain-label">接收增益</span>
       <input type="range" class="gain-slider" id="rx-gain" min="0" max="2" step="0.1" value="0.8">
       <span class="gain-value" id="rx-gain-value">0.8×</span>
+    </div>
+
+    <!-- [v1.119] 静噪源头门控开关: 0x0805 电台静噪真值门控 RX 音频与录音 -->
+    <div class="sqgate-control">
+      <span class="sqgate-label">静噪门控</span>
+      <label class="sq-toggle"><input type="checkbox" id="sq-gate-on" checked><span class="sq-track"></span></label>
+      <span class="sqgate-state" id="sqgate-state">电台 0x0805：检测中…</span>
+    </div>
+
+    <!-- APRS-IS 固定坐标上报入口 -->
+    <button class="aprs-menu-btn" id="aprs-open-btn">
+      <span>📡 APRS-IS 定位上报</span>
+      <span class="aprs-badge" id="aprs-badge">关闭</span>
+      <span class="aprs-stat" id="aprs-stat">未连接</span>
+    </button>
+
+    <!-- APRS-IS 固定坐标上报配置面板 (纯 WiFi/TCP, 不操作电台) -->
+    <div class="aprs-overlay" id="aprs-overlay" style="display:none">
+      <div class="aprs-sheet">
+        <div class="aprs-sheet-head">
+          <h2>📡 APRS-IS 定位上报</h2>
+          <button class="aprs-close" id="aprs-close-btn" title="关闭">×</button>
+        </div>
+
+        <div class="aprs-form-row">
+          <label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="aprs-on"> 启用 APRS-IS 上报</label>
+          <span class="aprs-stat" id="aprs-stat-in">未连接</span>
+        </div>
+
+        <div class="aprs-title">呼号（上报身份）</div>
+        <div class="aprs-form-row">
+          <label>呼号</label>
+          <input type="text" id="aprs-call" placeholder="BI4IX0" value="BI4IX0" maxlength="9">
+          <label>SSID</label>
+          <select class="aprs-mini" id="aprs-ssid"></select>
+        </div>
+        <div class="aprs-title">固定坐标（十进制度，自动转换为 APRS 度分格式）</div>
+        <div class="aprs-form-row">
+          <label>纬度</label>
+          <input type="number" id="aprs-lat" placeholder="如 31.5020（南纬填负）" step="0.00001" min="-90" max="90">
+          <label>经度</label>
+          <input type="number" id="aprs-lon" placeholder="如 121.3075（西经填负）" step="0.00001" min="-180" max="180">
+        </div>
+        <div class="aprs-hint" id="aprs-coord-nmea">APRS 等效坐标：—</div>
+        <div class="aprs-form-row">
+          <label>海拔(m)</label>
+          <input type="number" id="aprs-alt" placeholder="选填" step="1" min="-1000" max="99999" class="aprs-mini">
+          <label>上报间隔(秒)</label>
+          <input type="number" id="aprs-interval" placeholder="0=关闭自动" step="30" min="0" class="aprs-mini" value="300">
+        </div>
+
+        <div class="aprs-title">图标（点选即改，当前 <span id="aprs-sym-code">/-</span> <span id="aprs-sym-name"></span>）</div>
+        <div class="aprs-sym-current">
+          <img id="aprs-sym-preview" alt="当前 APRS 图标">
+          <div class="aprs-sym-current-txt">信标显示：<b id="aprs-cmt-display"></b></div>
+        </div>
+        <div class="sym-grid" id="aprs-sym-grid"></div>
+
+        <div class="aprs-title">信标备注</div>
+        <div class="aprs-form-row">
+          <input type="text" id="aprs-comment" placeholder="如 UVK5远程台站" maxlength="120">
+        </div>
+        <div class="aprs-preview" id="aprs-preview">!3130.12N/12118.45E/&gt;APRS:73</div>
+        <div class="aprs-form-row" style="margin-top:6px">
+          <label>信标原文</label>
+          <input type="text" id="aprs-beacon-raw" placeholder="!3731.07N/12208.35ErUVK5远程台站" maxlength="180" style="font:11px ui-monospace,Menlo,Consolas,monospace">
+        </div>
+        <div class="aprs-hint">上方图片为 aprs.tv 官方符号图，文字为纯备注；下方「信标原文」= 实际通过 APRS-IS 上报 = 设备保存的字符串，可直接编辑。经纬度留空则只上报备注文本。坐标仅经 WiFi/TCP 上报，不占用电台发射。</div>
+
+        <div class="aprs-title">APRS-IS 服务器（经 aprs2.net 上报，aprs.fi / aprs.tv 可见）</div>
+        <div class="aprs-hint">填公共 APRS-IS 节点（如 asia.aprs2.net:14580）。aprs.tv 是订阅 APRS-IS 数据的中文地图站，不是 APRS-IS 服务器，不能填 aprs.tv。</div>
+        <div class="aprs-form-row">
+          <label>服务器</label>
+          <input type="text" id="is-server" value="asia.aprs2.net" maxlength="80">
+          <label>端口</label>
+          <input type="number" id="is-port" value="14580" min="1" max="65535" class="aprs-mini">
+        </div>
+        <div class="aprs-form-row">
+          <label>Passcode</label>
+          <input type="number" id="is-pass" placeholder="留空按呼号自动算" min="-1" max="32767" class="aprs-mini">
+        </div>
+        <div class="aprs-hint" id="is-status">APRS-IS：未启用</div>
+
+        <div class="aprs-actions">
+          <button id="aprs-save" class="primary">保存配置</button>
+          <button id="aprs-reload">从设备读取</button>
+          <button id="aprs-send-beacon">立即上报</button>
+        </div>
+      </div>
     </div>
 
     <div style="display:flex;gap:10px;margin-top:16px">
@@ -448,10 +598,10 @@ body::after {
   function initAudio() {
     if (actx) return;
     try {
-      // 优先 8kHz 上下文: Chrome/Edge 会把麦克风/输出统一重采样到 8k,
-      // 免去网页端抽取出整误差 (44.1k→7350Hz 音调偏移+混叠) 的音质损失
+      // 全链统一 48kHz 零重采样: 与设备 I2S/ES8388、WebRTC Opus、APRS 同频。
+      // WebAudio/WebRTC 原生即 48kHz, 不再在浏览器或设备端做 48k→8k 降采样。
       try {
-        actx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 8000 });
+        actx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
       } catch (e2) {
         actx = new (window.AudioContext || window.webkitAudioContext)();
       }
@@ -487,14 +637,15 @@ body::after {
   // 关键修正: 不做逐帧淡入淡出。连续 PCM 帧首尾样本本就连续, 逐帧 gain ramp 等于施加
   //   50Hz 幅度调制 -> 颤音/嗡嗡声 (v1.69 的错误)。帧边界 click 只在波形真不连续时才有,
   //   那种情况靠序号补静音填洞, 不靠每帧 ramp。
-  var FRAME_SAMPLES = 160, FRAME_SEC = 0.02;
+  var AUDIO_SR = 48000;
+  var FRAME_SAMPLES = 960, FRAME_SEC = 0.02;   // 48kHz × 20ms = 960 样本 (1920B PCM)
   var PREBUF = 0.10;          // 100ms 预缓冲 (5×20ms)
   var MAXBUF = 0.50;          // 500ms 积压上限
   var audioHead = 0;          // playbackHead: 下一帧应播放的 AudioContext 绝对时刻
   var rxSeq = -1;
 
   function makeSilenceFrame() {
-    return actx.createBuffer(1, FRAME_SAMPLES, 8000);   // 全零, 填洞保持时间线连续
+    return actx.createBuffer(1, FRAME_SAMPLES, AUDIO_SR);   // 全零, 填洞保持时间线连续
   }
   // 标准 back-to-back 排程: 精确接在上一帧末尾; 落后太多(欠载)才 resync 到 now+一帧。
   function scheduleFrame(buf) {
@@ -530,11 +681,11 @@ body::after {
       }
       rxSeq = seq;
     }
-    // 正常帧: 320B PCM(160×int16 LE) -> AudioBuffer(8k)
+    // 正常帧: 1920B PCM(960×int16 LE) -> AudioBuffer(48k), 零重采样
     var n = (bytes.length / 2) | 0;
     if (n > FRAME_SAMPLES) n = FRAME_SAMPLES;
     var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    var buf = actx.createBuffer(1, n, 8000);
+    var buf = actx.createBuffer(1, n, AUDIO_SR);
     var ch = buf.getChannelData(0);
     for (var i = 0; i < n; i++) ch[i] = pcmSample(dv, i) / 32768;
     scheduleFrame(buf);
@@ -549,11 +700,9 @@ body::after {
   function startMic() {
     // 此函数此前定义了却从未被调用 → 浏览器从未发送过语音帧, TX 一直是静音(悬空 MIC=噪音)
     if (micRunning || micPending) return;
-    // 【第2步】TX 采集用独立的原生采样率 AudioContext, 不指定 sampleRate,
-    // 让浏览器用设备原生率(通常48k); 之后用 sourceOffset 线性插值精确重采样到 8k。
-    // 与 RX 的 actx(8k, 播放用)完全隔离, 不动接收链。
+    // 全链 48kHz: TX 采集与 RX 播放、WebRTC Opus 同频, 不需要 8k 降采样。
     if (!micCtx) {
-      try { micCtx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); }
+      try { micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000, latencyHint: 'interactive' }); }
       catch (e) { micCtx = new (window.AudioContext || window.webkitAudioContext)(); }
     }
     if (!micCtx) { setMicStatus('TX AudioContext 不可用', '#e66'); return; }
@@ -586,9 +735,8 @@ body::after {
       })();
       var src = micCtx.createMediaStreamSource(stream);
       var sp = micCtx.createScriptProcessor(256, 1, 1);
-      // 【第2步】sourceOffset 精确线性插值重采样 (对齐 TX-5DR compatAudioBackends.ts):
-      // 原生率(如48k) → 8k。用浮点 offset 累积, 无盒式均值的混叠。
-      var RS_SRC = micCtx.sampleRate, RS_RATIO = RS_SRC / 8000;
+      // 48kHz 目标帧: 仅当浏览器拒绝 48k 时才做一次兜底插值, 常规 ratio=1 零重采样
+      var RS_SRC = micCtx.sampleRate, RS_RATIO = RS_SRC / AUDIO_SR;
       var srcBuf = [], srcOffset = 0;
       sp.onaudioprocess = function (e) {
         var d = e.inputBuffer.getChannelData(0);
@@ -622,14 +770,14 @@ body::after {
           }
         })(d);
         for (var i = 0; i < d.length; i++) srcBuf.push(d[i]);
-        // 每 160 个 8k 样本出一帧; 需要 ceil(srcOffset + 160*ratio)+1 个源样本
+        // 每 960 个 48k 样本出一帧; 需要 ceil(srcOffset + 960*ratio)+1 个源样本
         for (;;) {
-          var required = Math.ceil(srcOffset + 160 * RS_RATIO) + 1;
+          var required = Math.ceil(srcOffset + FRAME_SAMPLES * RS_RATIO) + 1;
           if (srcBuf.length < required) break;
-          var payload = new Uint8Array(321);   // v1.50: 320B PCM + 帧头
+          var payload = new Uint8Array(1 + FRAME_SAMPLES * 2);   // 1920B PCM + 帧头
           payload[0] = 1;
           var dv = new DataView(payload.buffer);
-          for (var j = 0; j < 160; j++) {
+          for (var j = 0; j < FRAME_SAMPLES; j++) {
             var srcIdx = srcOffset + j * RS_RATIO;
             var li = Math.floor(srcIdx), ri = Math.min(li + 1, srcBuf.length - 1);
             var frac = srcIdx - li;
@@ -638,9 +786,9 @@ body::after {
             if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
             dv.setInt16(1 + j * 2, s | 0, true);   // int16 小端
           }
-          var consumed = Math.floor(srcOffset + 160 * RS_RATIO);
+          var consumed = Math.floor(srcOffset + FRAME_SAMPLES * RS_RATIO);
           srcBuf.splice(0, consumed);
-          srcOffset = (srcOffset + 160 * RS_RATIO) - consumed;
+          srcOffset = (srcOffset + FRAME_SAMPLES * RS_RATIO) - consumed;
           if (ws && ws.readyState === 1) ws.send(payload.buffer);
         }
       };
@@ -653,8 +801,8 @@ body::after {
       muteGain.connect(micCtx.destination);
       micRunning = true;
       micPending = false;
-      setMicStatus('工作中 @' + micCtx.sampleRate + 'Hz→8k', '#6c6');
-      console.log('[mic] 麦克风已启动 @' + micCtx.sampleRate + 'Hz → 8k (sourceOffset精确重采样)');
+      setMicStatus('工作中 @' + micCtx.sampleRate + 'Hz→48k', '#6c6');
+      console.log('[mic] 麦克风已启动 @' + micCtx.sampleRate + 'Hz → 48k (全链零重采样)');
     }).catch(function (err) {
       micRunning = false; micPending = false;
       var hint = (err && err.name === 'NotAllowedError')
@@ -673,12 +821,12 @@ body::after {
     'class Uvk5MicProcessor extends AudioWorkletProcessor {',
     '  constructor(options) {',
     '    super();',
-    '    // TX-5DR 做法: AudioContext 直接建成目标 8k, 重采样交给浏览器内置重采样器(自带抗混叠)。',
+    '    // 全链 48kHz 零重采样: AudioContext 与设备 I2S/Opus 同为 48k, ratio=1 直通。',
     '    // 本 worklet 不做任何 DSP —— 无 FIR、无手动插值, 从根上消除"手写重采样"这一整类 bug。',
-    '    this.ratio = sampleRate / 8000;',
-    '    this.acc = new Float32Array(160);    // 8k 帧累积器 (预分配, 无堆分配)',
+    '    this.ratio = sampleRate / 48000;',
+    '    this.acc = new Float32Array(960);    // 48k 帧累积器 (预分配, 无堆分配)',
     '    this.accLen = 0;',
-    '    this.stage = new Float32Array(4096); // 兜底: 浏览器拒绝 8k 时的插值暂存',
+    '    this.stage = new Float32Array(4096); // 兜底: 浏览器拒绝 48k 时的插值暂存',
     '    this.stageLen = 0;',
     '    this.phase = 0;',
     '    this._dN = 0; this._dSum = 0; this._nfr = 0; this._hx = 0;',
@@ -727,11 +875,11 @@ body::after {
     '    };',
     '  }',
     '  emit() {',
-    '    // v1.50: 载荷 320B 16bit PCM(int16 小端), 帧头 1, 总长 321B。',
-    '    var payload = new Uint8Array(321);',
+    '    // 48kHz: 载荷 1920B 16bit PCM(int16 小端), 帧头 1, 总长 1921B。',
+    '    var payload = new Uint8Array(1921);',
     '    payload[0] = 1;',
     '    var dv = new DataView(payload.buffer);',
-    '    for (var j = 0; j < 160; j++) {',
+    '    for (var j = 0; j < 960; j++) {',
     '      // v1.60: 高通/包络门/淡入都在 proc() 里逐样本做完, 这里只做固定增益 + 抗削顶软压缩。',
     '      var v = this.acc[j] * this.gain;',
     '      var av = v < 0 ? -v : v;',
@@ -743,7 +891,7 @@ body::after {
     '      if (s > 32767) s = 32767; else if (s < -32768) s = -32768;',
     '      dv.setInt16(1 + j * 2, s | 0, true);   // int16 小端, 偏移1(跳过帧头)',
     '    }',
-    '    if (this.mute) { for (var q = 1; q < 321; q++) payload[q] = 0; }  // PCM 静音=0x0000',
+    '    if (this.mute) { for (var q = 1; q < 1921; q++) payload[q] = 0; }  // PCM 静音=0x0000',
     '    this.accLen = 0;',
     '    this._nfr++;',
     '    this._hx = (payload[1] << 24) | (payload[2] << 16) | (payload[3] << 8) | payload[4];',
@@ -775,13 +923,13 @@ body::after {
     '    var i, n = inp.length;',
     '    for (i = 0; i < n; i++) { var v = inp[i]; this._dSum += v * v; this._dN++; }',
     '    if (this.ratio === 1) {',
-    '      // 主路径: 浏览器已把 mic 重采样到 8k, 这里只累积 160 样本发一帧',
+    '      // 主路径: 浏览器原生 48k, 零重采样, 累积 960 样本发一帧',
     '      for (i = 0; i < n; i++) {',
     '        this.acc[this.accLen++] = this.proc(inp[i]);',
-    '        if (this.accLen >= 160) this.emit();',
+    '        if (this.accLen >= 960) this.emit();',
     '      }',
     '    } else {',
-    '      // 兜底: 浏览器拒绝 8k 时线性插值 (预分配 stage, 无堆分配)',
+    '      // 兜底: 浏览器拒绝 48k 时线性插值 (预分配 stage, 无堆分配)',
     '      for (i = 0; i < n; i++) {',
     '        if (this.stageLen >= 4096) { this.stage.copyWithin(0, 2048, this.stageLen); this.stageLen -= 2048; }',
     '        this.stage[this.stageLen++] = inp[i];',
@@ -792,7 +940,7 @@ body::after {
     '        var a = this.stage[li], b = this.stage[li + 1];',
     '        this.acc[this.accLen++] = this.proc(a + (b - a) * fr);',
     '        this.phase += this.ratio;',
-    '        if (this.accLen >= 160) this.emit();',
+    '        if (this.accLen >= 960) this.emit();',
     '      }',
     '      var consumed = this.phase | 0;',
     '      if (consumed > 0) {',
@@ -820,12 +968,12 @@ body::after {
   function startMicWorklet() {
     if (micRunning || micPending) return;
     if (!micCtx) {
-      // TX-5DR: 直接按目标采样率建 AudioContext, 由浏览器内置重采样器做 48k→8k
-      // (自带抗混叠)。worklet 里因此不需要任何 FIR/插值, 从根上避免手写重采样出错。
+      // 全链 48kHz: 直接按目标采样率建 AudioContext, 浏览器原生 48k 零重采样,
+      // worklet 里因此不需要任何 FIR/插值, 从根上避免手写重采样出错。
       try {
-        micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 8000, latencyHint: 'interactive' });
+        micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000, latencyHint: 'interactive' });
       } catch (e) {
-        try { micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 8000 }); }
+        try { micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 }); }
         catch (e2) { micCtx = new (window.AudioContext || window.webkitAudioContext)(); }
       }
     }
@@ -897,8 +1045,8 @@ body::after {
         micRunning = true;
         micPending = false;
         workletLoaded = true;
-        setMicStatus('工作中 @' + micCtx.sampleRate + 'Hz→8k (AudioWorklet)', '#6c6');
-        console.log('[mic] AudioWorklet 已启动 @' + micCtx.sampleRate + 'Hz (worklet 无 DSP, 浏览器负责重采样)');
+        setMicStatus('工作中 @' + micCtx.sampleRate + 'Hz→48k (AudioWorklet, 零重采样)', '#6c6');
+        console.log('[mic] AudioWorklet 已启动 @' + micCtx.sampleRate + 'Hz (全链 48kHz 零重采样)');
       }).catch(function (err) {
         URL.revokeObjectURL(url);
         micRunning = false; micPending = false;
@@ -947,6 +1095,8 @@ body::after {
   var wrMicSender = null;           // v1.88: TX 轨道的 RTCRtpSender, PTT 用 replaceTrack 真正挂/摘轨
   var wrMicTrack = null;            // v1.88: 保持 live 的本地麦克风轨, 避免 stop() 后无法恢复
   var wrRunning = false, wrOfferSeen = false, wrHelloSent = false;
+  var wrBusyTimer = null;           // 设备忙(媒体被其他页面占用)时的排队重试定时器
+  var wrSid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   var wrPendingCands = [];
   var wrConnected = false;          // PC connected 即屏蔽 WSS 音频, 之后只认 WebRTC
   var wrAudioEl = null;             // <audio id=wr-audio>: WebRTC RX 标准输出
@@ -1386,7 +1536,26 @@ body::after {
     if (!m || !m.type) return;
     if (m.type === 'offer') wrHandleOffer(m);
     else if (m.type === 'candidate') wrHandleCandidate(m);
-    else if (m.type === 'bye') { wrLog('收到 bye, 关闭旧 PC 等待新 offer'); wrClosePc(); }
+    else if (m.type === 'bye') {
+      // [审计修复] bye 后复位启动标志, 否则后续 auth_ok -> wrStart() 因
+      // wrRunning 为真直接 return, 永不重发 hello, WebRTC 无法重建。
+      wrLog('收到 bye, 关闭旧 PC 等待新 offer');
+      wrClosePc();
+      wrRunning = false;
+      wrHelloSent = false;
+    }
+    else if (m.type === 'busy') {
+      // 设备已有活跃媒体(别的页面在听), 不打断对方; 本页先用 WSS 音频回退,
+      // 每 2s 重试一次 hello 排队, 对方结束后自动接管。
+      wrLog('设备媒体占用中, 先用 WSS 音频, 2s 后重试');
+      if (wrBusyTimer) clearTimeout(wrBusyTimer);
+      wrBusyTimer = setTimeout(function () {
+        wrBusyTimer = null;
+        if (!wrRunning) return;
+        if (wrPc && wrPc.connectionState === 'connected') return;
+        wrSignal({ type: 'hello', sid: wrSid });
+      }, 2000);
+    }
   }
   function wrStart() {
     if (wrRunning) return;
@@ -1394,10 +1563,11 @@ body::after {
     wrLog('启动 WebRTC(信令走 WSS)');
     // hello 只发一次。WSS 重连会反复触发 auth_ok, 若每次都 hello,
     // esp_peer 就会反复新建连接/发 offer, 音频和屏幕都会被冲垮。
-    if (!wrHelloSent) { wrSignal({ type: 'hello' }); wrHelloSent = true; }
+    if (!wrHelloSent) { wrSignal({ type: 'hello', sid: wrSid }); wrHelloSent = true; }
   }
   function wrStop() {
     if (!wrRunning && !wrPc) return;
+    if (wrBusyTimer) { clearTimeout(wrBusyTimer); wrBusyTimer = null; }
     wrRunning = false;
     wrClosePc();
     try { wrSignal({ type: 'bye' }); } catch (e) {}
@@ -1419,7 +1589,7 @@ body::after {
       wrReconnecting = true;
       wrLog('PC 断开, 关旧 PC + 重发 hello 请求新 offer');
       wrClosePc();                       // 清空旧 PC, 否则新 offer 被"已有 PC"忽略
-      wrSignal({ type: 'hello' });        // 设备 hello 分支置 g_restart_pending
+      wrSignal({ type: 'hello', sid: wrSid });   // 同一页重连: 设备按同槽位重建 agent
       setTimeout(function () {
         wrReconnecting = false;
         // 审计⑩(v1.82): 3s 锁窗口内若新 PC 又 failed, 那次 wrScheduleReconnect
@@ -1475,13 +1645,8 @@ body::after {
   }
 
   // v1.48: 信道渲染/管理/录音 UI 函数已移除 (模块已从界面删除)
-
-  // ---- 频率 ----
-  function setFreq(hz) {
-    curFreq = hz;
-    updateUI();
-    send({ t: 'set_freq', freq: hz });
-  }
+  // 注意: 原来这里有个无调用点的 setFreq() (走 V3 专属 set_freq), B3 经典固件
+  // 不支持直接设频, 已删除以免被误当可用接口。
 
   // ---- WebSocket ----
   function startHeartbeat() {
@@ -1511,6 +1676,10 @@ body::after {
     ws.onclose = function () {
       elWs.textContent = '已断开';
       authed = false;
+      // [审计修复] 断线时本地 PTT 状态无条件复位, 挂着的补发意图也必须清掉:
+      // 否则断线窗口内按下的 pendingPtt=true 会在重连 auth_ok 时补发 set_ptt:true,
+      // 用户已松手却让电台自己发射, 直到 3s 看门狗掐断。
+      pendingPtt = null;
       // WSS 断开不再停 WebRTC: 媒体面走 HTTPS 信令, 与 WSS 控制面独立。
       // 之前每次 WSS 被 HTTPS 轮询踢掉都 wrStop + 重连后 hello, 导致 offer 风暴、
       // 按键/屏幕帧随 WSS 反复断连而丢失。PTT 由服务端看门狗/会话结束释放。
@@ -1583,6 +1752,17 @@ body::after {
   //   3) 字形本身仍是电台点阵(改不了), 优化的是"点"的观感与对比度。
   // 注: 位图是电台物理屏的镜像 —— 物理屏显示什么这里就显示什么, 零字段定义。
   var lcdShown = false;
+  // 电台真实 TX 状态 (0xB5 type6 hw_tx): TX 期间 screen_task 让出串口防 key19 被吞,
+  // 故在屏幕镜像 canvas 上用同一套白色点阵精灵复刻电台真 TX 画面的发射横条。
+  // 行列由 0x0803 实抓电台 TX 帧量取: 第 4 逻辑行 (物理 y=32..39),
+  // x=35..127 外框 y=33..37 (0x22 上下边 / 0x3E 左右封边), 左段 x=35..63 实心 (0x3E)。
+  // 与电台实际屏幕逐像素一致, 不跟随前端 PTT 乐观态。
+  var lcdHwTxBar = false;
+  var LCD_TX_BAR_LINE = 4;
+  function lcdTxBarByte(col) {
+    if (col < 35 || col > 127) return 0;
+    return (col <= 63 || col === 127) ? 0x3E : 0x22;
+  }
   // v1.69: 超采样 4→3, 渲染循环量降到约 56%, 点阵更新更跟手; 观感仍保留柔边。
   var LCD_SS = 3;                         // 超采样倍率 (每逻辑像素 = 3×3 物理像素)
   var _lcdDot = null;                     // 预渲染的发光圆点 RGBA 精灵 (RGBA 数组)
@@ -1641,8 +1821,10 @@ body::after {
       }
     }
     var dot = _lcdDot;
+    var barLine = lcdHwTxBar && line === LCD_TX_BAR_LINE;
     for (var col = 0; col < 128; col++) {
-      var b = lcdBuf[line * 128 + col];
+      // hw_tx 时第 4 行按电台实抓 TX 横条的精确像素掩码绘制
+      var b = barLine ? lcdTxBarByte(col) : lcdBuf[line * 128 + col];
       if (!b) continue;
       for (var bit = 0; bit < 8; bit++) {
         if (!(b & (1 << bit))) continue;
@@ -1676,6 +1858,22 @@ body::after {
   // 新协议: 二进制行差量帧 [0x03, seq, mask][变化行 128B...]
   function handleLcdBin(u8) {
     if (!lcdEnsureCanvas()) return;
+    // v1.142 稀疏列差量: [0x03, seq, 0x00, n_hi, n_lo] + N×[line, col, byte]
+    // 旧行掩码格式 mask 永不为 0, 故 0x00 作新格式标记; 全量帧仍走旧格式。
+    if (u8.length >= 5 && u8[2] === 0x00) {
+      var n = (u8[3] << 8) | u8[4];
+      if (u8.length !== 5 + 3 * n) return;
+      var dirty = 0;
+      for (var k = 0; k < n; k++) {
+        var sline = u8[5 + k * 3], scol = u8[6 + k * 3], sb = u8[7 + k * 3];
+        if (sline >= 8 || scol >= 128) return;
+        var si = sline * 128 + scol;
+        if (lcdBuf[si] !== sb) { lcdBuf[si] = sb; dirty |= (1 << sline); }
+      }
+      for (var srow = 0; srow < 8; srow++) if (dirty & (1 << srow)) lcdDrawRow(srow);
+      lcdFirstFrame();
+      return;
+    }
     var mask = u8[2], need = 3;
     for (var i = 0; i < 8; i++) if (mask & (1 << i)) need += 128;
     if (u8.length !== need) return;          // 帧长不符, 安全丢弃
@@ -1699,12 +1897,309 @@ body::after {
     lcdFirstFrame();
   }
 
+  // ===== 静噪门控 + APRS-IS 定位上报 =====
+  // 符号表依据官方 aprs.org/symbols/symbols.txt (Primary '/')
+  // 官方 aprs.tv /32/<hex>.png 图标逐项内嵌, 离线与在线显示完全一致
+  var APRS_SYMS = [
+    { code:'/-', name:'家 QTH', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABOklEQVR4Xu2UwY3CMBBFv5D2FJDQVsCV25bgEvbIYYGUQAnTSUpJCZRACVuC8QSbtccOOIsDQsqXnoTteP7HTgaYNOmdtayxrGp8yfmniI3nO/wadLVHI5aVQYu5clr84NuZX9mi5ROxjyiMFWCxRR0YhxxtCIUxAhgDSpgGVDucPtY4oHQAvmdp1ke1gZ59FgrQvekDzP0Q/K7IeoPE5qbYURYfAr8zsm6WjPnqUXMPkvVvyv/GS5HoFWmNYe7gEF6viGUbTLSxMK5XxOJulthQnrprVLFefgKeyKC1LgNR15QGNSaCDdA0lwKMK9i2f3M+qXX3m+sJj5si2ABKXTen/lFAat0FseNsETIC3BszU4D3D5Ciz1A+J9cDhzsiZBTsG0v+HcAdn8RdS99Y4l1jtgiXDaWZFOkMnAIEIxr0BOUAAAAASUVORK5CYII=' },
+    { code:'/>', name:'汽车', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACn0lEQVR4Xu1VTWsTURQddNFEiI3B2vhRmqQTZ5I0cSIN4geaBLoIKHRRrIsuJIvSIqKmKhhEhpClUOhCN5Ii/oCKugmCBRehLqSL7C26dJOV6+s7r/OmL9MxKh0Xwhw4MJl37zn33XffRFF8+PDh43/CpKoXnTR0PeaM8xxGzAjn1NRWVk2RFlMpORYnPMvMqWnTmecZshPpNZhcna5QRk9zzs3M2jx3ZgpF9FCoM3ffYDu/K8w/bW5SuVymZrNJ3W7Xpvn4yU4nWKHO/H0hk8wYEMYO3715y80KhQK1Wq2+AlCY1QXybCbQTrQVomsvdg3ZEnU6nb4C/kkXxNA9vLdsm7TbbQqFQnvMRRfKFy570wUmsgIhCGJntxaW+LCVLl2hY0dH+gYQRAyIZ+tWrOOK4gid2r9FNqnftET2MJ047XoF/4AbGOaBncEiAkXSeWZ2f/QEvTo8TO+Dh+g7O/tfEesyn0ZGOJEPnTuLGj1b1Wj5ttZz7Yo17XzgptmHBqZC/LXFzy7GbkScyMHvb2eDRKTanJ/Ttpz+9sAtHj9FXw4c5IkfGCcZFYk3XAxlLjjixxg/GkN9Bcxe07HWD7H75+GILSbMA4EAxeNxW/SBizG4KhlHo1EKh8P8eZjxazFIP8wIPbo+wa5palv25ijkpvjUgzNsyJbYESAZ5vV6nRqNBlUqFXtXTnPwomVeKpV4PPJEES8Zcazcw+07YZomBtAuInFynCdi5xATgngHzrN1J0eHAnytWq3aOfl8nr9LsM5a2r2BNwF3FxVq42pPscywc5gLsQAzEoXKPGJ1De2v1Wq8EHQQ7/jVZa13vQEDsKJYRThYlGJkQNwuXOKGHPS3MBm3lV2horzoAhSxruzEI89k9P4v2ocPL/ETe8o1SQjJ8KUAAAAASUVORK5CYII=' },
+    { code:'/b', name:'自行车', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEKklEQVR4Xu1Ua0sbWRgOBdNLOrO56JoPsQ02qKlRshoJS1c6W2NblyZOCaxYCzmNbEgbuxlSGxuXwMAqioUN5IORVjpsxVVi7VjapTaIU9suiAjzE+YnzE84e96kcXWqFeyyH5Y8cEjOnPOe53mvOl0FFVTwPwZLFtJ+PCrYnp4e0efz8bBaWlqQ9oIWer1egEX+GrVnR4Gxvr6e9zY5FZfLJZnNZl57YReMlOEEok+fwjUWiwJ77YUvgslkErXfNCDkBlVXSgGnPfxi/HiKAgH7eeWOGIzcEGUUvzp2DJO9XVcS8e+CPUEhXcmzIuGMqVaMUyZ1ylgjPaDN/BBtkseN1SBA2mt5BHg8Hqa83G530Wur1cq7qo7jEcpUJCSfmPL9B5QFPXd9ozY5HEzDOTukQWhubuaIPb/7jUPR3t7OJuJx5Y+nT/HjXA4vLSzgdCqFW1tb5QvHT0q9J0+Dd3sec+v17F8NLvzw2jUgsp93OpV+A43vxePq+/V1+Xk+j1PJpNrW1oZ2230CuPD77Cz+8PatwvM8tBEzNzfH1tbWqr96vHiQvS4jczXfVFWFyjasweDePNug3r/6AwIvwwipm+/eqb9Z63AgEJCdTiebSCQ4cXlZfPLoET5QBBj/HIupf754ITMEkUiE7+vr4wYGBjIhA62OoLDw5tUrTOZA5mMxAowrZ+rliYuXQKyuu6tL+CBJOBaLcRzTJd+znxMIMiAilUqxwuysxKfTGKL0D/NHEGUcECCEeKKcn5qacg8PD3Pf13ytQB6DwSCbX1iQIJTlbnhisUrzFy/ttOb9RAK/WV0Vc7kcQ9N0BgqUOKKAM+QYhcNhDgQC1w5xGST3wubGhry9vc3C6vX7JSNN47M2mzrQ368MhkIyyal89/ZtqHIYMmqszr4zbDo6OtwPJybw+Pi4kM1mudHRUWGouQVfvfAdhiiCiO7ubvRSFDE4tJu7CCJAJBFQOI7LeL1e0evxiNUmE6YoCndaalQovsbGRoV8x5YqPf7W68XXAwHFZrPxQF4WQIg4IMrn8ygUCinT09N4cnIyA6IgouuFwv4CICygrrOzk9va2nI7HA6RLJnsIb8I6mE6m5Uit25BBKDN4Ld4RsJdrIE70SjOLy7K4C2kURTFIik54iAtY2Nj3Nrr1/sXIhQG5PBZPi+TLQOGZ+rqcF8wKPySTHJXfD7x5fIyvnL5ckZXCjuz94Xi7OA31tYwiSIfjUYZSAMUIETV7/ejxzMzxXY8cCZAFKBVCqurMql2FjyBNhxJJjNSoaD+NDioHGisK3XSzRs3ZBCxIooCsQexTDqdFt5LkgwtDkNJa7cHIAJUwvBYWVpSF+fnMYhie3ulz5GXAXegHaEeYIjBgqEG4g8lLwMegYkIIYV8QYFp7xwGSGl5lB/FvoIKKvhP8DfU5daUPDcTZAAAAABJRU5ErkJggg==' },
+    { code:'/[', name:'徒步', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABVElEQVR4Xu2UsXHDMAxFOYJG0Ai+ywJs07lJzxE8gjbwCOrTuEurBXLnETyCR0DwTUgCEbqRoVwKvrt/sgWQnwAphtBobIYOrIEVbeQPoI51Z5Gotxk7g6oXcygukRDurPOauwtFB/DsHm9DiLKiyY5w5zu8HT/Dx/QV3k/zOzYeZAEXnesKT96xRt1/aTve3eT/sihXpEKYFQegomjHvgzlynXF2nBinSl34GrHuoCqxOyqfs8abL47bJLEbIShWUCy+e4oUzzRbr2AaPPdYZPLXC3lPdcLgBBPdpwbUjmMelo/t5pwQB8X025UTK2SHeMGT35QRjfKHTnRukXQrjeh/gQLIyoPp/82YFJT6WDiujtJx16GcpvtDRgrediWX93ZDOWqcftpY5gcbS4g721AlWpCdACf49OJqdyGaOObENOR1dtYDcpdwFl5utBGo/Fv+AHYLDMhfS13WAAAAABJRU5ErkJggg==' },
+    { code:'/<', name:'摩托车', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADnElEQVR4Xu1UQWsTURB+WqINlRqpaWtrS6pFEVqJTWqbNJaVappqkFVIjRSbCJWCSt02lQgiBg+CCK4XK1U0iIK9RREEC7LqwYvIehCvEcSDB91Df8A483xv2a4tFCV46QcfeXkzb+Z782aWsVWsYhV/gwRk2RBoTAWf21R5DIGOBEHDba48hqDsEFBymyuMWZWFvpgiuem2Vhh3s7frRuHapjFgLW8t7IOA26OCuBPIbMhZP1ujQOQi2N2g26uCmNU/NsV5cmJ5qwKNVbeKjBVxCu4ov1lBpGryZZmcSGIe+9OQ33gG6Fli1QmsCAOv11uJvij6KJFMTuv6qlulEzUXMPFVHMNZTTyHNjIyUpyamiq4I/wbNj9XOhsfQqzpHmdzzazudmGs4POwgraOFQpDg3nQNO3f+6O5+WCwpeWAUb/zvBw7Sc05AZTYw65YSJBU+vMmivDhuxCzyAJSQ65MGDl+8NTqNzdug+H6EKyNLzgFSJa9DbrpTCy5xX8ZZlIpA+OgI7OQtDbpvzvXIqA1IJzlIb62PD7ItV+Epv0fYH3/R1uQt+MpTyYT11Vfg107Llmfmd+4PTwMb8JhPRgM+sLhsELEdcCd8w/Q7bu7u4N4oBAKhQz6nWlv17/5/fCiKg77vPOwe8t7LiB4bB7S/TN8j3g0WIS5eJxuar3r7FQnJiasnp4ewDhOGiTKndcGJtSFo4ksil9IRiIU2HzgOWkL2Hv8FSi+F7aAs6cvwY/aWiq7RmcHBwet8fFxUybEPRVZpphLihAO0NXVlZV7uVxOTaVSXES+rc1YWLMBoo2vuYAdHZ/s5Ie2zwGOYJHe+UZrKwkAKjvulZB2PEqMNosqK/dsyFvTuq+vT49Go6aqqhZ1tHiSMpV3tOE+F0CVkAJOHb3Oxw/tJVFF/lFKp9MBeoqBgQET4/EpwAuSwLIzNweppiqQIxIk4/G4SrchOzXmuT037Gmo6/4OB+qfweTkpOGIw3uH1rFYTEkkEpBMJikW35OxpL8NKaC3tzfgFDA2NmZkMhn+DF8bGizq8MSRJxAZfQmHM4/42zvL7KyAoii+SCRiYBxrJRUokXpa4yGqRJF+HTZ6guz09LQiudRXT96Qft020QPUiPypF0EeJKPsUjHH9P68Ou4zy0EItpwNLeJTJa0lp4BASchBJDTEelGglUAIlyPt/g4E3P6LIMpEjVegxMuqXQEoGd2cSB84t30V/x2/AHlPF98MMrQhAAAAAElFTkSuQmCC' },
+    { code:'/k', name:'卡车', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACHUlEQVR4Xu1UMUgCYRS+vYamWstVBHPR8UQFCZMGh8TlyNVLQdIgENGhRUyIBicXx+CWlpZuyCGKCGpQJBIiiKZaWmp4vfd3d939dxqFbvfBx3//3fve+977f04QXLhw4eIfAEFYRooOXOBjZwIspCLBga9IiY+fOqjYw/Y29Ho9C+mdZkTiNVMFFbk7PLQZIL6truom/LxuKtDOGoZ7e7bixKvjY93ACP5yJ+D7XMexg6xqpGd4WVtjUyDedDoWE49bW7oJha8zFppgKvycnzfvJb6WI/gkM6L6ubR0MBwO7ffDIXgmfDo6gsFgAP1+X3Q08DE3B9eyDIqiGDxtt+FtZcWWbBwpR39zE87rdYP36+vs2/P+PjNgmQJ+8OtiCm42mxAIBMDj8YDP54NSqQQn3S68Ly7aijnxDPV1zBOLxSAUCkEmk4Eu6m9/Lqdq6l0QZFlWZVPX4XAYotGoQVEUodFosEmYuzLzYneXdU1rG+O8Xq8lRyqVYrnJBMVd7uxIZgOKboDEwWAQEokEVCoVKBaLLEE6nbYcyyQmk0mmoc5rtRpbad9qtcxxVcNAoVBYzuVyIr4UcXQiBr+SYxITSRyJRG40Ia3qJOLECqTJ5/NMTyvty+XyyGRgwzDAA4t19A7ICD3jeUp83CRQE/F4HLLZLNBKezS2gIX9yMl/SArUTZAQWeVjfgMa9mOOkTa9Ee35GBcuXLggfAHpLb4Fu2TtGAAAAABJRU5ErkJggg==' },
+    { code:'/v', name:'面包车', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABrUlEQVR4Xu2UsUsCURzHDxw8EcQC6RIKLYKICG0Jh8AlaUm8FrmWXAJH+wsyC6IcHKIlApGWwMAtWuqm1voTXNwckkCSEL7d7x1KvVPP7pziPvDl7n733vf35d29JwgODg4ODgbg1xS3IW2+DdwzUPdOP1GtNg0KZYGDi7ahTjVS8qiDVbkLlw9l3ndsAgng7PEDjUbDoJXi4HcPr01cPrX6z8XbltUQiATTg5uYBeDrJ+ctaH45voMJiNMy82ZWArDx210KEee7jACZhUNg5+aLGfKiAEqlY6jn7ttMfADy8S7hnXz5TkNAnprsVoCrF/siLxKtqm+NBcmb7BI9AE2eBL0A7NM9A+vHwNTGyBXRA0xSW9fA/p0uuqeaHmIA7lnUehOD6TICiTzmMjWD6V8lJUvMK5RV2TNtdb43w7uMOg2Y3szRAITDYXa1E4K8RFGEJEl9r6EBPPOo0zng8vgRi8VQKBQQjUbhXUyxH8mKNFvIssy8KIQYTIH68L1/gIh2Hqo0WFEUll4QgmV9P1uR8PbbSygJY6CFECglTVA1jdo6ZkzSy8HB4R/yDUVUJktQlBZ3AAAAAElFTkSuQmCC' },
+    { code:'/u', name:'公交', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABYElEQVR4XmNgGAWjYBSMglEwmMBbGZUGauDXMioO6GYTBYCa/88WKvvfwDeJbLxNNPr/W2nl+SBHIOP3CgoC6PZhAJADPNlP/Bdi+E82BjkCZA4O3IBuJwqglgPKgZgByLa0/PH/yZMnYPxs05b/72RU9qPbiQJo7QBg1NxHtxMF0NIBT0+fgUSDtErBe2lVA3S7wYCWDtg95ej/TcAEek/KCOoQ5fno9lPdAbhwJPdasCMwsistHaDDeu3/FGAWXyyc8d8aaAdOBxTxzAc7glwMKkdAQQ1yBAy3CrSALdwkKg10gCQ8GrA6gBr4hqLG/31isu9B2Q6Gy/mE/js6Ov4PcHYGOkAJprYBxQFQsN/T0/N/VlYWMOgY3qPxQRgZgMVB8iB1WPjI4H1SUtL/yMjI/yosbOcxfI8EAhggFoMMScDCRwYNDBBxkDwoa6HzkUECA0IOxB4Fo2AUjAIwAABvWofQd3fuoAAAAABJRU5ErkJggg==' },
+    { code:'/Y', name:'帆船', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAB50lEQVR4Xt1XO07DQBCdLiRIUSqkCCGZfAoKpEA+RchaVgqokMINoEntI7igoskRXKBAQYypKGh8hBwhR/ARlh0rQctkY2/8oeBJT9rYszNv9sXrNcC/QAcM6IFDL/8JLN+q1ad1G7rAmcfu6f3CYXqmY9iGgwJwPPSHHRpTKETXK1mA+D2jMYUBl1yQEwErGlcYsJhCAGcLNqGxuQOLRMVUAjzm0vjcwd5ZECMgpPG5YvQ2sjbFdwgo1ga5e1mAGNvS9WJsEBuPIReXBZCVKcYG7ExTQP42qLqPFeAxn+bIBExIiycI4PiuoHlSga13PRXjBOA8mmtv4AtGJAoVyXUEZLMBl5Ctt9xdTBCQ3gacaC7MJU1ImSSApbWBKR45FTUE7G+DbnGkhoD9bBATZjRBHHUECNq0Tn7ogYUC6OV06IszbhcCiW504o0jxuQmoAO1qKMNL8HeFDq8qrhwCkHr4SRi+eIgYsUq+fkJQLwaBjy3LJlHi/NJY9rmcFbmg6cBv/u6jcalfjUa33xch+xzPKPzYN5OcUp+PHZh3uT5s7EE10h8GizsbHtyZoa6q+EIchhXQ3hpBj/cTqjLlaAb2aoJ/LDAP1TSBwbGyHR+3c2IRJ8E8MglCyhwo1EDRVpranmrwjfjlng/fNDZjAAAAABJRU5ErkJggg==' },
+    { code:'/s', name:'船', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABpUlEQVR4XmNgGAWjYBSMAgIgISFBICMjQwFdnG4gxn3y+TCzDf8TAjoD0OVoDkA+T4otTQA5IMJ6xX0g3wGEk2PKAuJ8+huQcUpEjQO6fooAyECQxTAcor/rf6jRVjCNDYPkIh3n7adadIEMgvk4NTUVHAogi6Id9/wv7Tr0v2bOETjuPHAcCZ9437X/eAK6eRQBUEIMt1z1P9xi9/+mdUfRLMSOq6avbYA63gDdPJJBQmhTAnqQg3Cy/yGCOCVo7//0mLX/s9OX3i8uXz6/f+3tAiBu6F97K6F//XUFdLsYoAreA/F/fLh51j44LmtfBMa9c7f9z63s+Z9V0koQF9RN/l/avmg/iuUJCRkKIIOKm2bBFfbPXP5/wdK1/2fNmf9/w8Yt/2MTM1AwSHzHzt1gvHDxMgx53Dj9fUJCFmr0xCVlNKArzCko+19d1wLGqRn5WAwiHcckpp/HsBwEgJL70RVTG0MsLxBAtxsMYmnsALyWg0BQWNR6/6Dw/5Tg0Ii4+7EQj6DipPT1eC0HAQUgUFFRccCF0dWPglEwCkbBKKAGAAAiwjE926lfZgAAAABJRU5ErkJggg==' },
+    { code:'/^', name:'航空', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEZklEQVR4Xu1XbUibVxR+KdhSbEFo1/5SDF2pq6Pzl261rUXYap3RwFqsaSJv6Q+nMBdiNVRR0y8ZWo06FcVPVhljtcimA6WDMNSuXdX4ET8iuswv1KmLopk/n51zO2F9K6LOCIM9cHjDvc97znPPPffcN5L0P3aIyMjIIJPJZNFoND7KuT1Bbm6uzeVyISEhoVY553Go1WoNCYDRaERmZib2PAspKSm12dnZKCsrQ15eHliQkuNRVFVV2ZxOJ9bW1jAxMYGsrCyzkuNR5OfnY2xsTAhwOBygYrQqObsOrvqoqKiL/JsFjI6Owu12vyZAq9WaZVn2zHYUFBRYS0tL4XfkSG1GRgZGRkawuroqBMSo1S5vSQri+ZycHM9kgwUY9XokhoaCBXDglZUV8dRdu4amoiLXl3fueEZAkCT5hB475uxtbcXj27dBYjA8PIzl5WUhIDkxEY6GBry8dw9xERG7K4CDxwYH2xxtbVimIE2Uhfr6egwODmJpaUkIuJuSgiHKymJxMZrJPvT3l5V+doQASfLn4LNdXVh69AjTN2/i6blzqKiowMDAALgTsoBqSv1QWBgmr1/HzP37aM7JQbivr6z0ty0E0uLlsDDX3IsX+KOqSjh3+Pqizc8PfArsdjsWFxfFVjx58AD2gwcxcvIkxtVqzKam4qeiIhivXpWVfrcEDp4RH+9y9/VhsaQEE1euYPj4cdglCZ1Hj6KwsBD9/f1YWFgQAr4yGMScfd8+wfv1wgVMJySglWpCd/asWel/U1Bw2RQbiz87O7FAK/3t8mW8PHQIqRTgY7KYAwdgsVjQR+Lm5+eFAINWiySaM5PRzYRB4o8GBWGSTsd3aWn4NDJyaxcWBy+6dQvuZ8/wO+3rz2fOiMAhkuTkrHBBMo+3oLe3F3NzcxgaGhKNiOuFOWQWfucXLy+xZbyA7+nS+lyj2VwEB39MqV21WtF84wZiDx9G4KvAspJbWVlp6+npwezsLGw22xut+F1JuviBJFlzScjA/v2iNr6hLEWcOLGxCIMkaRpoVc+rq6E7dQrkoHGjwOvgpsQCZmZm0ElbRc3HouQwWAj7MnN9kPE2cYaUPCkmMLA2jfaLyZxK5bwS6enpjbzy6elpISA5Odms5PwT7PMSZYTrg0W8ESOcksBqXxvcBBywu7sbU1NTQgB9DxiUnI3AMSgDNuX4thEdHS0ETE5Oor29Heu35FZh+7uYd4zwkBBDF3XH8fFxNFB7/uj8ec9cwRuBUmgwUttlAS0tLUKAVqVyvUOFrOTuOt6XpNonMTFoevgQHR0dSEpKEgKemkz4IiCAK1xWvrMr4Aak9vKy1gcH43lcHH6kfl9eXg6dTod4atMtp0/jB5UKBd7eYJHK9/81qHrNX1NjavTxEUE+o+aSrNe7+LP8PZXKnUhHq5jsW7K7ZNs5UVsCC/iEipef6871er1cV1cnPsnflqS3uAao+1kuveIJjkdBf0b8a2pqoBzfU5SUlDiVY/85/AXsz5fE7p11GwAAAABJRU5ErkJggg==' },
+    { code:'/_', name:'气象站', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAB5ElEQVR4Xu2Wa7GDMBCFI6ESKgEJSKgEJFQCDioBCUhAAhIioRJy+ZIud9mGd3/cO9MzcwZYkn3n4dwX/xOhGFgqXsyATwMDoRrYDQwz9AMfA6929kmE+8BnxuASG3c+KzHqNqN8K3G6tFo3IhrvM0qPsLLaN2Cx1ntJJgprYQGhzig5y95amUFM/d6G28raWssg1NdrCHUdwv3+O7ko3mUyrqpCuN3e/0NkkPkuLtNVBH+5hBG8iyKBKMcYeDzSuOczfZdl+o9joO8nTt2sRQU2kDSw66bK2jZ952TWoPfJIZ76/4u1taoQt9RJdETON8qaJskkzUQMlfLRcaIGZEf/d3F1zeK3+6kZQKGUhAgxiCPUH5AFbUDkQDJxyAGoUwhwCoeITtLNU8/RqTe13+QAe/44WFIutUYmzUhqARHrOSIXSAm3OlDqwSwtQNqJHJlkA9gIpWyM1+/GydZaVYib0DhYL0dpppxMKI0nTSrZEOdfrK1Vg+kBJF2tay01JkMik9LorOi9Qc1fOxPipUN7/EluPg98ZvInWFpLM2C7fJt8lkvNl0O821klR0lfHbmexXudVbaX3q033hKmm9NOdu5Y5BbxlESZNTBH747dA9cQHSEjOGNvTdS5ccvn/Rd/Ez/t6tcT10rE7gAAAABJRU5ErkJggg==' },
+    { code:'/;', name:'营地', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADbklEQVR4Xu2VS0iUURTHTwpJK1sMLgRxFm1EiXaJYLgQ3TnRxoWbcUAEER2aJkLQmWnSbHSaxqbJF1mmRtrDHpbY+2Wp1ZRFYS8rCqOoKCjanf7nu1/MKPkYG1rNufxAvu/eM//vf865EsUjHvGIR6zCSeuon8zURj7qwt8xCycZ6QYx3aIQ3aQrNArGwQS4D8bw/AXe/wSyToB2PItZ9JGVniPpK/AGvAcfwCfwFXwHP8Av/fkBYAEDkB6TGKFpeoyET8GzCCHvwIwu5Av4Bs6Ak2ADuEPixD+Wwkd5sJ7pHngAHoEnpIS8pNlCPoLtAOVKWpvEKA7TMErhpNVz0y49OpHgOhKNgjFwd46QKV3IazAOgmqfwWDQhKBnmLrxGcuKFnT0MBJcIPU1IkTcEGtFSAhMUljIbnCRNIFGo5GTenUXzpOUwjw3/cIhtvWgxU7h8FkSK5WQy+AahYVMUFiIgzQXEqcSOSsri1NaUpiGSNGPXL5o+qEek3xEO8h0HAySEiJfM0JhIWKxCOkGh0hzIHksmbOzszmzIlO9k/MDoAvNvKR+qKSNsIzpIDgM+mi2EOn0P0Iugaukvl41HaeGUjk/P58LNhWod9IbvaREti7WlPKyHnbtw+Y20EmiXB0WIUfBMVKjJkLO6c8aSLmCH8uYzGCTycTFxcWcFkhTTknPSK5W4FtIRCVSN5FqqBYgQuRQB4WFyNdECqkj5Q7EJMwkcO5QLpeUlLDFYmHTNhNrpZSJkPtD9kvuRojIww07K+TKdeHrd2DDTuDRN/tBgMJC5KaTeouQHlBLqknRbKuwigaLuLy8nKuqqthut3P63nS19zb4rOeuBy70BM11QqyxQ6cLG9z6ZhHipbCQ/SRjpYQ0kirVadLG0YBV2lHKNpuNa2pq2OVycXVTtXJTSigOupHfiT5bMJwwyKF1rRIiNd6lC9kTIWQLkFGVEmCtwbK2W9nhcHBDQwN7vV4OBAJc6CsM4Za0zl/7+aIOR7aS6vJIIc1ASiWuSD+8JV6BtR7L7Xazx+Nhv98/HQwGfWVlZVHM/99CeqMWQya1FiFy30sN7aTmWxzAWomV8zCHm5ubu2w+2yIWLycqcJ3a0aQiRJD6S11lvJq00TJHb3G0IT/gwCRvJvnHM43m8mkO/fcwR3OvxyMeC8dvA4tH4kdgwIoAAAAASUVORK5CYII=' },
+    { code:'/r', name:'Repeater tower', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAEI0lEQVR4Xu1XXUxTZxg+0B+KLQULwoSByEaApDhRJhmQITMZxuBcVMaMEbIQ1MWIqFk2wi50kEAGCcvmxViWMLmatbQUo9FsSXehLkYyboZuGmVpaYM/G8GoBLx4/J6WLzs5Vys93O1NvvSc97w/z/f+fV8V5X/6D7SgmN+fVyz58v2FYtm6qJg2qkQiRJ6az2fKqkSWR4uKeUJtSBgeEKBOAUhwAQY/YOTzopLU/kIxe6VcFKh5FoqSJnkxE5WFEaiNCAB+Ops32mqf2xx75y327oVEy+ko3zwr1hR1ltYswapMxkZ0FDVK4xEH/xo226/dMjgDA4aTgScZOf2LBstHUedJ7VJfRkFtMyYSykMMKw1xRSNi8s+tza/zBFFTUIqhhATM8flCGKueJ9vPaHesBhQzafMf5Zn8/6wr2SGc7l6did9FotDajROX/oZ97tXCCq38sknmX8tnRB6+UVE9EkIjnSfb8Lj8XZx13UPq0BQsWvll01K7+bV8Vj2d7TuJ03S+6R1cyFqHm7oDIGlbiO126S6SfA+Q5ayCe70T15s/R7/RhGfkuR7CRhm1jq4U2X0QDm8Ym9PX4nZGDv4sq4GP0N47jA9HQ8h1TcKs1dONuHtXGHmeEHbRKZfJjGf8LavF9+4gNrAbtHq6EXM8NoP1Mv/SeWo6AqwDRubKDKxaPd1IAiitxHmGnyAIoGQLfmYdrCgAFtewMC7CXOh4BZPksA6KNuOKjMTOVnzgnULaihTi4DhMnhlkugMopzPu+Bs/WjzTaCAQ8vJL0MsaoaxWP27yPULKaBClu4+gg85qGzAopuH2kTDe/voXtBpFFNbk4FdPGNWU1erHTRw07hDKnG/BJXNf4MRYXRN6LVY8YhoMRjz1TmMbZbX6cRONssgcWZis2olzTZ3o464JJLsAE8LxQYLY34HWFQVAhxy/jEKyFXdyi+GRncDOKCrHAIeV7oVIABV1OCCHz5Y6DI9Mo3YkgDc7h9FG5/xmTcVPvgCyTwGJuoGgMc76VAf65OA53IvPJABvCPsYFX5LSMScN4itnIiD0KEb6JwDiOG32jG+Ucx+hpvOXtuAH5o6cChlNf5iSngwMTryfsDRrbUXM/HiSWOc/6zytgF8wYJjERIEV0Y2/jhzFe3k54iC1PV+IM//j3vwKXdHJ8e+QpddpIHtV7gJl2UREgQ7RNf7gQTAXXF3MtfiLjD25UXUiyO4sqULx2UaKuvxo673AwJgCjJzcWOpyu8f7MEnrAlfEK+z4jkhCSSvGN/JtOxoxh5+i3ssswZY0bY0/JZbiG856ThuxRmQzpNvXFQ6v4uV4Q6j+Gg/9orUXN51CI08F+IuRIYw0oZivjMSTAeftX0uu0Utw3fy1faWRXQk/4ZFakI8a3MrgUo5/urifCXpJYWES0N1Y/4eAAAAAElFTkSuQmCC' },
+    { code:'/:', name:'消防', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADDklEQVR4Xu1WMWhUQRDd+ioL62BpaemdEE6ChU0iiCCCcBALLQJik/awEYIQRMFGFLGwUAxWNsIholUg2GgjHsIl/76cJkYJCVHXebMz+/dvLnf/vniFODDc7c7+mTdvZvZ/Y/7LvyDJUdOI98YmFPxQUjXteH9sktTMPQLQivfHIu26OUDBbREAfLZmmmAstu0rww6vVc1lAOhWzUpsC4XOnUKZyF89tg0U0NupmSPxvgo7nWYGbGyDIGsCt8QslWlUUEYO1uEotgEYO55zAGK2JPgK28hPaCssXDNH8dJ+tuSaB9BQWy44sdQvgULig7gA9dDGAU7T/rzYqVw5mzyHPgmfG0lyAIJZ990P+gUASrXnmUljB/XQUIkAeJqlq21yVTTIVgMzsMn+zVlYyFmLHZ70QZgFBoa966IhSGXmovsf+xxJQCs7hDNkJSwwsPMBgAyg5bHE3qxbly4Bms47hTMZN99gV0hvkN4nBRg9C+oDAKWbkAIt5gDAqVw6rKj9UwGgfRCWRQAkZV9Unn4osodTHbkpWb8xDoQG1HPhWeiot2COfs0Wmd4mxexDEeQj6esgKC6lOyYDlfkYjYXc+Cmtz0ifGwcG2SIQAEDRCziD3/fGAcUaQMuwkAOgtL6QYI9lDUYUAMBhD5ljDRvWaFT1E9yUQ8UDwOgJvemHit3oHctAPJRgUGSN7N/KWksARb84EEO/Gbz4G01nWuje3WlmINCA9NtLJnLrT6sHHRAFkI1ocQDynZcBELp3tuettXczEKTbW3P+P/Zxpl8ZMNZxnIGCmnEJtLMDANBvGzO8FwL69fMWs8QAlgWAjCPeH3GMgQIW+C44K47I4db3WQ8AqoAQ+HN62O9zGQAiY2C0MVSRe99NAjVZ792E/bG7kAOhGu4zO9IH3TNmvfT7AKKfZdxMBCJ9WeEAyDoGobr55QT3QPfcHwZX4Q8QsDFN43mJ3oQ3TSt9QkBWZ/YwgrKkDyo2uWCapT/FikpngT5MX5nG5trxFqbha3eqnTyiwIt/OXA/6bTLUf0bgkLRdeUupK4AAAAASUVORK5CYII=' },
+    { code:'/\\', name:'测向DF', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABV0lEQVR4Xu1WwRGDIBC8EizBElKCJaQESkgJdJASLMUSUoIlWAJhcc7AYeIZkckjO7PDwKm3u6AJ0R/HcfU0crEWGs/J03m2aakObNOQa9sgoJfFsxHcW0uu74OA6ikE99NEzrn6KSzu0RysnULinlkrhcw9cxiWFLr0lrJYdc/suiBgkDeVwlv3tVL46P7sFDbdn52Cyj2zdApq98zHY0nBpI/6DrvcM40JAkb5sL3Y7Z45jmVS+Mo982gKiXuMMXHauRF+C2QdCRxNIXHv5+F7jxN+ucxzFoc1XIuRiYMoUoAhNbK9p6gheLvNaxDITeUWgKhDnL/WJh02kO09CQH8wcGI5kgn3oJYBOY0/31TpZC51wiQW3Akhcz9mgDtFjC1Kay6ZwFogho3x4iaRoA2hVX3cRPm/f6qQQiL+cStFIJ7vGLxYSpN3wPsRe8FthIN/fELeAI2tjSPpU2WTgAAAABJRU5ErkJggg==' },
+    { code:'//', name:'圆点', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABsElEQVR4Xu2USy9DQRiGR9pSJZTU/VaEBIlLVOqSUBK3DWVBXBaIaCKEhESaWCASFhaCWLKysPIT/AQ/wZJOzzGnVZUWec05rGYnOV1I5klmdb4355v3+94hRCKRSCSSP8IIcT4TshkiZO/3+MWalEEJWQhZLCzszIVaVQ61rhpKeQmoPeORf2sV601F/zm12aBUlIJ52xAdH0JscQpvyzOIDPsQzneyJ0Lcos40QmlpTCl0gXmaEfWPIL6+iMRREB9XJ0ie7iMy1AfqsF+LOlPgN/PRjHSoNZXQ+joRm5/E+84qkmcH+Lq9xOfNOd5W5qCUFDJRawr6slFHJtT6Gmj93YjNTSC+FUDiOIjkxSESJ7uILU0beyFqTcGYf6b9x4GeDrxOjvIbzyK+HcB7cA3xjSVExwahFBekpgF9uUJWi24xXloaERnoMZrQndDHEfUPg7U3g+ZkPYha0+BjuKbZDm5zGW+iAVq3B5qvC1qvF6ytCUqRCzyiqXsT9AeIJ+GBZjkMq1V3BdRat9FQOC8XPKILoiYlGPtgtdzTdBt4MljYar3TUyLWSSQSyb/hG4qT2tdk8j/NAAAAAElFTkSuQmCC' },
+    { code:'/#', name:'DIGI中继', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACCElEQVR4Xu1WvUoDQRDeJ8jdE3h5AOHSC4e1hVjaBPIIvsCBhaWQQpI0BxI7SZHK6oq0cqBprA4hVoKCpLBKte63lz32JpvkfrwDwQ8+cnszOzM7OzM5xv7x12H3mW2P2DF93xjsAbu0hmyBQKisdoiTt4VzDiIQKq8dwvFMBSC4REBUpzbg3jXnkq0Ru6V6tQH3TgOQV9FEQdpDdkEda5xR/cIQRqYwtINLg2Odc8OelKJgO9RnBntOWJX5MmQlp6CbMzy8c/jJ1JPEM5WbmLtGTFWueBDYfPYW8tVqlSHeQUb1FQt3iZXUwobzp/eIx3HMfd9PGQSBDAKyLUEsC09LfdIpXj360lEYhlyocM/zJPHc7XalDDp0X+lJuZ71qSGcUA9ApR9ZwBqZwVWQABbUbm7QLCiHNAC1xi/W+p7WkPWp3dxA4ejGXr9iYwCTyUSuoyiSWSIZKH7/gKkTxi9JseknhnPXdbnjOFJ283xNAyiXBSuZXBlD6PfP7480AEU4x+kh29IFmAHtrIcdEMXXowYUj+7d9Cp04h1kVF9jvimI+7K2/NvpPH84lS0H4pnKTRRj/oz62wBtvV/m/pZEALsIIwbDKVFwdE+GRWrBBKSROtU4pfq1wDJ0CFj5dHkhUtnZcD4oOe/LgkzJctOuCtbtKj/PxOl7VN4I1p9vc/q+UVQpvB9L8sfhTw6sbQAAAABJRU5ErkJggg==' },
+    { code:'/I', name:'TCP-IP', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACLklEQVR4Xu1XPUvDUBTNHygUnMSlgxQEBengomgGHUSE4iAFQTs4ORVcHbq42tGxrk4dXIVOrnZ0rKsuBVfbXnNeOGl6k5eSROvSA4e+j/vuPe/dm7zUcRZYIAQRp+jRnRd1fMcb7HiUObKhBbRjjP6SVS2gHkx+X0r75VCaT26E/Y8zMz/4upDW874Zgy36GMe8bY0MD8ICilpAKZgcHknjcVvcuw0p3ayKc7Vi2mDv/dSweF0yxBjmN2/XjIju20nQD683IkbrDN6bCk54E31jMKr4ij1iB3DAPli9rxjH3DWD4kTYxi9PCn34kfESBbR0bANhHYyXEwWgjxMKj5FaAE7LF7drzz8hqg6SBJgdJQgIE6fV/9yx558QVQc2AXCINLCPY0a+UYw6HTyJmfknYGAMscAigGP4RQCIQR+FplMQcFb+CRgYQyywCOA4ngIecef12IzHCzifnX8CBoExFqrAmZj0/GvAIDDGQu0sC8dlBu/qeLEQVQe5KQUKaOpYsRBVB7k4rIWP39WxYiG/WQejvUCAjmOFJNQB7wS29Qsn+vilzD8hljrQAnDp8IWDNkRMCUibf0IsdaAFsA1G3hlZ8k+IpQ60AOyY9z5eTDiFQECW/BNiqQMtgN8EYP1ha/LxAWbNP4GFfhrKVgHhFESYNf8EFvoOCukF5Mk/gYWTNNSMY1y5oG5HOMn/QPtNhdAusrKjfaYCHMQ4TcPp7/+0kPz/mJKv3//ED0eF7v0pKpifAAAAAElFTkSuQmCC' },
+    { code:'/&', name:'HF网关', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAB/ElEQVR4Xu2WvUrEQBSFFxEREY2IiIh/DyDmAQRT21hbueVWks5OrCzdytbKViysRXwAiS8gvoC4LyBcc+7OHSaTmc3PZqw8cCDcmTvfmWSy2V7vX1OIiBLl2B4LqhwY5c6oqEfU7bmdywMXoR4uBBZXENZoNKLhcKjpSmFCYFG1OAvwOI4JQ/1+X9OVug2BxdSiLBMuDhYCi6jFWC64uPMQaFaLsCbBxZ2FQJNqZtWBi6cOgcmqidUELk6ShPsM1QuBSWoyywU/OV6gh/t1+vneY3997tDd7Rrtbs8W5qGvUQgMqkksFxwgAdtGkIP9uXYhUFSDLBccOxeYueOjw3l6e93k+vPTRqEHrhVCFVkuOPzxvuWFIATqcLQ8Uxp3hHgZkzFKpI+tD47dyu7PB0ul8Tp2hBh/RfOLK6mkaVpqhLFDCYBrs355sVKwfRhNW9+OBHwESKWSZRlFUVRq9AUA0D6M5rhpxx3QAXAA9YgrhO8RoA4gjLfAF8ABzxguygsxVYSQk47DaB803x2CXXCy3wKIKkKYEIQ5O13UZ0B2bweoDRdRRQhA7WcOI4D8OkqAxnARVYTAc7+5XtXvPe4AHgnq8ha0houoIsQkTw0XUYsQncFF1CBE53AR1QgRDC6iCSGCw0XkCIG/X38CF5EVwlJYuIjcIVrBfwG85dtXioJ4wwAAAABJRU5ErkJggg==' },
+    { code:'/o', name:'小圆圈', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAB7ElEQVR4Xu1XO27CQBAd2xgcUCTnJ7DT0KWlSk2VmiY9TXqKHIAiPUewlAtwBJQToJyA3IDcYLPP9sBgG8taY6RIjPTk9czuvOeZXWyILlbTPBqMPQpWPXocZWONmyafanIFdCjY4j47pzGT5E9WP74mOIMIj8KICd/sW6Xa7fh6FhGS/LN1HZMzGhXh09DHZjtG3qgIkOtNtkbSPg3Ut9vNETcmAsdLJ9pUJWd8OP5OhBa/yOatZCBPjlegnq0H9eN6OaIyoE37SoRRNn+pdSmcSPLfdidHUAVGIuQZf7XvjMmNRFxRMOPJfMZPgUoi5Bl/d25ySeqiVIQkN9lwVYGW7kUEq5Q8fqPJgHqx73OL6+LL7R1wALGA5FcunAN65y/PIGDDfKIJiXE1WMDGddUqA5m0yAds09haxISApPRFlhUwdxzlE6mxbe8APxLDP7KsGBgzGccoxTRdYyyASSXgmwg/xjwPgnCPKkCMTquiVstcgKzATN/Dr6celB5j+IpiDGMBeCLuNZdZT1VL/VScHGP4imILnQNrTyIAQGnRV/gxBjDmXqP8uIcIkFO6P4wFkNhQAIsAEfu451iDK9oFP9qH/hu34JS4CPhfAuoCf1bwEBJ4y6bxUgFD/hRrDkc+SJo2vHWzf2L/AOxM5ktViAIfAAAAAElFTkSuQmCC' },
+    { code:'/0', name:'编号圆圈', img:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABsUlEQVR4Xu2W7ZGCMBCGKYESLIESKIESLIES6MASKMESKMESUoIl7OUxLresBjH45+Z8Zt5hkuwXkcStqi9fNiAiTVRbqMbH20x07qKC7CdEdT7+KtFhXMb4CKPP85Ro2Fuvy+UiwzBI13XStu0mYYsPvo7e51sQDeqo62zd98L0HhHDQOy6ykFOtTyfzw/BrJqmub0tT7/mRSxDfhfIq1a5wCQNIfyGizBm3tuqiGUY7+keiYuTWjH0OhwOcr3Ov9AC5ln3PirDdE/3CItqxdBrHMc5yvF4vM3xVFj3PipDeQH69nzddl6/dta9j8pQVkBdc0AS/k3tzmDnfVPombIC+MgUzrhdY6zkPkbDt4A/WkBaTvhb0t503sf7yp4C9AbkuWXeylBegN1qjh7bbY+g/2msDOUFcMb9/4DCfO4OSKFnthWQC8Z9z1vrrciT8dr/gL3E5EUBJ7WiqWDqEyKW4VTlIK9acb/nduEdEcN1Ruv9oZhGFMe1rX0lfF3yQI5VJLXhCwgyTdNbetIP8tFsa9Ml9fTPO48yiNX6PKtIalA5+GER6j2CpBj5RvRf8wMcc0zZAgyJ+QAAAABJRU5ErkJggg==' }
+  ];
+  function aprsSymInfo(code) {
+    for (var i = 0; i < APRS_SYMS.length; i++) if (APRS_SYMS[i].code === code) return APRS_SYMS[i];
+    return null;
+  }
+  function aprsSymHighlight() {
+    var code = window.aprsSym || '/-';
+    document.querySelectorAll('.sym-btn').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.sym === code);
+    });
+    var c = $('aprs-sym-code');
+    if (c) c.textContent = code;
+    var info = aprsSymInfo(code);
+    var n = $('aprs-sym-name');
+    if (n) n.textContent = info ? info.name : '';
+    var img = $('aprs-sym-preview');
+    if (img && info) { img.src = info.img; img.alt = info.name; }
+    var cd = $('aprs-cmt-display');
+    if (cd) cd.textContent = $('aprs-comment').value || '（无备注）';
+  }
+  // 十进制度 -> APRS NMEA DDMM.MM / DDDMM.MM
+  function aprsNmea(v, pos, neg, digits) {
+    var hemi = v >= 0 ? pos : neg;
+    var a = Math.abs(v), deg = Math.floor(a), min = (a - deg) * 60;
+    if (min >= 59.995) { deg += 1; min = 0; }
+    var ms = min.toFixed(2);
+    if (ms.length < 5) ms = '0' + ms;
+    var ds = String(deg);
+    while (ds.length < digits) ds = '0' + ds;
+    return ds + ms + hemi;
+  }
+  function aprsBuildBeacon() {
+    var latS = $('aprs-lat').value.trim(), lonS = $('aprs-lon').value.trim();
+    var lat = parseFloat(latS), lon = parseFloat(lonS);
+    var hasLat = latS !== '' && isFinite(lat) && lat >= -90 && lat <= 90;
+    var hasLon = lonS !== '' && isFinite(lon) && lon >= -180 && lon <= 180;
+    var cmt = $('aprs-comment').value.trim();
+    if (!hasLat || !hasLon) return cmt;   // 无完整坐标时仅发备注文本
+    // APRS 未压缩位置包: !DDMM.MMN<TABLE>DDDMM.MME<SYM>[备注]
+    // 表符(1字符)在纬度与经度之间, 经度 E/W 后只跟 1 个符号码字符!
+    var sym = window.aprsSym || '/-';
+    var s = '!' + aprsNmea(lat, 'N', 'S', 2) + sym.charAt(0) +
+            aprsNmea(lon, 'E', 'W', 3) + sym.charAt(1);
+    var altS = $('aprs-alt').value.trim(), alt = parseFloat(altS);
+    if (altS !== '' && isFinite(alt)) {
+      var ft = Math.max(0, Math.min(999999, Math.round(alt * 3.28084)));
+      var fs = String(ft); while (fs.length < 6) fs = '0' + fs;
+      s += '/A=' + fs;
+    }
+    return s + cmt;
+  }
+  function aprsPreview() {
+    var p = $('aprs-preview');
+    var beacon = aprsBuildBeacon();
+    if (p) p.textContent = beacon || '（请填写坐标或备注）';
+    var cd = $('aprs-cmt-display');
+    if (cd) cd.textContent = $('aprs-comment').value || '（无备注）';
+    var cn = $('aprs-coord-nmea');
+    if (cn) {
+      var ls = $('aprs-lat').value.trim(), ns = $('aprs-lon').value.trim();
+      var lat = parseFloat(ls), lon = parseFloat(ns);
+      cn.textContent = (ls !== '' && isFinite(lat) && lat >= -90 && lat <= 90 &&
+                        ns !== '' && isFinite(lon) && lon >= -180 && lon <= 180)
+        ? 'APRS 等效坐标：' + aprsNmea(lat, 'N', 'S', 2) + '/' +
+          aprsNmea(lon, 'E', 'W', 3) + '（图标 ' + (window.aprsSym || '/-') + '）'
+        : 'APRS 等效坐标：—（留空坐标则只发备注文本）';
+    }
+  }
+  function aprsSyncRaw() {
+    var r = $('aprs-beacon-raw');
+    if (r) r.value = aprsBuildBeacon();
+  }
+  function aprsParseBeacon(info) {
+    if (!info) return;
+    // APRS 未压缩位置包: !DDMM.MMN<TABLE>DDDMM.MME<SYM>[/A=xxxxxx][备注]
+    // 表符 '/' 或 '\' 在纬度 N/S 与经度之间; 经度 E/W 后只有 1 个符号码字符。
+    // 之前误把经度后 2 字符当符号码(多写了一个 '/'), 导致 aprs.tv 把 'r' 拼进消息栏。
+    var m = /^!(\d{2})(\d{2}\.\d{2})([NS])([\\/])(\d{3})(\d{2}\.\d{2})([EW])(.)(.*)$/.exec(info);
+    if (!m) { if (info.charAt(0) !== '!') $('aprs-comment').value = info; aprsPreview(); return; }
+    var lat = parseInt(m[1], 10) + parseFloat(m[2]) / 60;
+    if (m[3] === 'S') lat = -lat;
+    var lon = parseInt(m[5], 10) + parseFloat(m[6]) / 60;
+    if (m[7] === 'W') lon = -lon;
+    $('aprs-lat').value = lat.toFixed(5);
+    $('aprs-lon').value = lon.toFixed(5);
+    window.aprsSym = m[4] + m[8];
+    aprsSymHighlight();
+    var rest = m[9], am = /^\/A=(\d{6})/.exec(rest);
+    if (am) {
+      $('aprs-alt').value = String(Math.round(parseInt(am[1], 10) / 3.28084));
+      rest = rest.slice(9);
+    }
+    $('aprs-comment').value = rest;
+    aprsPreview();
+    var r = $('aprs-beacon-raw');
+    if (r) r.value = info;   // 原文与设备 NVS 一字不差
+  }
+  // 从设备 state 回填 APRS-IS 定位上报配置:
+  //   force=false 仅首次回填, 之后不覆盖用户正在编辑的值;
+  //   force=true  由"打开配置页/从设备读取"主动拉取后强制同步设备现有配置。
+  function aprsFillFromState(msg, force) {
+    if (!msg) return;
+    if ((force || !window.aprsCfgFilled) && typeof msg.aprs_call === 'string') {
+      window.aprsCfgFilled = true;
+      $('aprs-on').checked = !!msg.aprs_on;
+      $('aprs-call').value = msg.aprs_call;
+      $('aprs-ssid').value = String(msg.aprs_ssid || 0);
+      $('aprs-interval').value = String(msg.aprs_beacon !== undefined ? msg.aprs_beacon : 300);
+      aprsParseBeacon(msg.aprs_binfo || '');
+    }
+    if ((force || !window.isCfgFilled) && typeof msg.is_on === 'boolean') {
+      window.isCfgFilled = true;
+      if (typeof msg.is_host === 'string' && msg.is_host) $('is-server').value = msg.is_host;
+      if (typeof msg.is_port === 'number') $('is-port').value = String(msg.is_port);
+      if (typeof msg.is_pass === 'number') $('is-pass').value = msg.is_pass >= 0 ? String(msg.is_pass) : '';
+    }
+  }
+  // 不刷新页面, 主动向设备索取最新 NVS 配置并回填表单
+  function aprsReloadFromDevice() {
+    if (_aprsSaveTimer) {   // 有未发出的自动保存: 先落盘, 再读回最新值, 不丢编辑
+      clearTimeout(_aprsSaveTimer); _aprsSaveTimer = null;
+      window.aprsCfgFilled = true; aprsSendCfg(aprsCfg(), 'APRS 配置已保存');
+    }
+    if (_aprsRawTimer) {
+      clearTimeout(_aprsRawTimer); _aprsRawTimer = null;
+      var rawInfo = $('aprs-beacon-raw').value.trim();
+      if (rawInfo) { window.aprsCfgFilled = true; aprsSendCfg({ t: 'aprs_cfg', beacon: rawInfo }, '信标原文已保存'); }
+    }
+    if (_isSaveTimer) {
+      clearTimeout(_isSaveTimer); _isSaveTimer = null;
+      window.isCfgFilled = true; aprsSendCfg(isCfg(), 'APRS-IS 配置已保存');
+    }
+    if (window._lastState) aprsFillFromState(window._lastState, true);
+    window._aprsReloadPending = true;
+    send({ t: 'get_state' });   // 设备端 app_core.cpp:1523 立即回推完整 state
+  }
+  // 保存成功提示: 设备写完 NVS 后会广播 state, 收到即提示用户, 不必猜
+  function aprsToast(text) {
+    var t = $('aprs-toast');
+    if (!t) {
+      t = document.createElement('div'); t.id = 'aprs-toast';
+      t.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);' +
+        'z-index:99999;padding:9px 18px;border-radius:8px;background:#1b7f4b;color:#fff;' +
+        'font-size:14px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.25);' +
+        'transition:opacity .25s;pointer-events:none';
+      document.body.appendChild(t);
+    }
+    t.textContent = text; t.style.opacity = '1';
+    if (t._timer) clearTimeout(t._timer);
+    t._timer = setTimeout(function () { t.style.opacity = '0'; }, 2200);
+  }
+  function aprsSendCfg(payload, label) {
+    if (authed) {
+      window._aprsSaveLabel = label || '配置已保存';
+      send(payload);
+    }
+  }
+  // [v1.140] APRS 配置自动持久化: 设备 NVS 只存"完整信标字符串"(含坐标/图标/海拔/备注)
+  // 与 interval。以前点选图标、改经纬度都只改预览, 必须再点"保存配置"才会写入 NVS;
+  // 而勾选"启用 APRS-IS 上报"又会用当时尚未填完的表单覆盖整条信标 -> 刷新后坐标/图标丢失。
+  // 现在任一字段修改(含图标点选)自动防抖保存, 且开关只发 {"t":"aprs_cfg","on":...}
+  // 不动已存信标。回填完成前(aprsCfgFilled)禁止自动保存, 防止覆盖 NVS 旧配置。
+  var _aprsSaveTimer = null;
+  var _aprsRawTimer = null;
+  function aprsCfgSaveSoon() {
+    if (!window.aprsCfgFilled) return;   // 首次 state 回填前不写, 避免默认值覆盖 NVS
+    if (_aprsSaveTimer) clearTimeout(_aprsSaveTimer);
+    _aprsSaveTimer = setTimeout(function () {
+      _aprsSaveTimer = null;
+      aprsSendCfg(aprsCfg(), 'APRS 配置已保存');
+    }, 400);
+  }
+  (function buildAprsUi() {
+    var ss = $('aprs-ssid');
+    for (var i = 0; i <= 15; i++) {
+      var o = document.createElement('option'); o.value = String(i); o.textContent = String(i); ss.appendChild(o);
+    }
+    ss.value = '9';
+    var g = $('aprs-sym-grid');
+    APRS_SYMS.forEach(function (s) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'sym-btn'; b.dataset.sym = s.code;
+      b.innerHTML = '<img class="sym-ico" src="' + s.img + '" alt="' + s.name + '"><span class="sym-name">' + s.name + '</span>';
+      b.onclick = function () {
+        window.aprsSym = s.code; aprsSymHighlight(); aprsPreview(); aprsSyncRaw(); aprsCfgSaveSoon();
+      };
+      g.appendChild(b);
+    });
+    window.aprsSym = '/-';
+    aprsSymHighlight();
+    ['aprs-lat', 'aprs-lon', 'aprs-alt', 'aprs-comment', 'aprs-interval',
+     'aprs-call', 'aprs-ssid'].forEach(function (id) {
+      var el = $(id);
+      el.addEventListener('input', function () { aprsPreview(); aprsSyncRaw(); aprsCfgSaveSoon(); });
+      el.addEventListener('change', aprsCfgSaveSoon);
+    });
+    // 信标原文可直接编辑: 图标的 /r、坐标度分格式都能改, 400ms 防抖写设备 NVS
+    $('aprs-beacon-raw').addEventListener('input', function () {
+      if (!window.aprsCfgFilled) return;
+      if (_aprsRawTimer) clearTimeout(_aprsRawTimer);
+      _aprsRawTimer = setTimeout(function () {
+        _aprsRawTimer = null;
+        var raw = $('aprs-beacon-raw').value.trim();
+        aprsSendCfg({ t: 'aprs_cfg', beacon: raw }, '信标原文已保存');
+        aprsParseBeacon(raw);   // 同步结构化字段与图标高亮, 不覆盖刚输入的原文
+      }, 400);
+    });
+    $('aprs-open-btn').onclick = function () {
+      // 打开即向设备拉取最新 NVS 配置并回填, 不用刷新页面、也不显示空白
+      aprsReloadFromDevice();
+      $('aprs-overlay').style.display = 'flex'; aprsPreview();
+    };
+    $('aprs-reload').onclick = function () { aprsReloadFromDevice(); };
+    $('aprs-close-btn').onclick = function () { $('aprs-overlay').style.display = 'none'; };
+    $('aprs-overlay').addEventListener('click', function (e) {
+      if (e.target === $('aprs-overlay')) $('aprs-overlay').style.display = 'none';
+    });
+    $('sq-gate-on').addEventListener('change', function () {
+      send({ t: 'set_sqgate', on: $('sq-gate-on').checked ? 1 : 0 });
+    });
+  })();
+  function aprsCfg() {
+    return {
+      t: 'aprs_cfg',
+      on: $('aprs-on').checked,
+      call: $('aprs-call').value.trim() || 'N0CALL',
+      ssid: parseInt($('aprs-ssid').value, 10) || 0,
+      beacon: aprsBuildBeacon(),
+      interval: parseInt($('aprs-interval').value, 10)
+    };
+  }
+  $('aprs-save').addEventListener('click', function () {
+    if (_aprsSaveTimer) { clearTimeout(_aprsSaveTimer); _aprsSaveTimer = null; }
+    window.aprsCfgFilled = true; aprsSendCfg(aprsCfg(), 'APRS 配置已保存');
+  });
+  // 只切上报总开关, 不携带信标/呼号等字段, 避免把已存 NVS 配置覆盖成表单默认值
+  $('aprs-on').addEventListener('change', function () {
+    window.aprsCfgFilled = true;
+    aprsSendCfg({ t: 'aprs_cfg', on: $('aprs-on').checked }, 'APRS-IS 上报开关已保存');
+  });
+  $('aprs-send-beacon').addEventListener('click', function () {
+    var info = aprsBuildBeacon();
+    if (!info) { alert('请先填写坐标或备注'); return; }
+    send({ t: 'aprs_beacon', info: info });
+  });
+  function isCfg() {
+    var passRaw = $('is-pass').value.trim();
+    return {
+      t: 'aprs_is_cfg',
+      on: $('aprs-on').checked,
+      server: $('is-server').value.trim() || 'asia.aprs2.net',
+      port: parseInt($('is-port').value, 10) || 14580,
+      pass: passRaw === '' ? -1 : parseInt(passRaw, 10)
+    };
+  }
+  var _isSaveTimer = null;
+  function isCfgSaveSoon() {
+    if (!window.isCfgFilled) return;
+    if (_isSaveTimer) clearTimeout(_isSaveTimer);
+    _isSaveTimer = setTimeout(function () {
+      _isSaveTimer = null;
+      aprsSendCfg(isCfg(), 'APRS-IS 服务器配置已保存');
+    }, 400);
+  }
+  ['is-server', 'is-port', 'is-pass'].forEach(function (id) {
+    var el = $(id);
+    el.addEventListener('input', isCfgSaveSoon);
+    el.addEventListener('change', isCfgSaveSoon);
+  });
+
   function handleText(msg) {
     switch (msg.t) {
       case 'auth_ok':
         authed = true;
         $('login-overlay').style.display = 'none';
         send({ t: 'get_state' });
+        flushPendingKeys();   // 补发断连/重连窗口内排队的按键, 避免"按了没动作"
         // v1.106: 每次认证通过(含刷新/重连/接管)主动请求一次全量屏帧。
         // 设备端行差量基线是全局的, 新页面的 lcdBuf 是空的; 若画面没变化,
         // 差量帧 mask==0 不发, 新页面会一直卡在"正在读取电台屏幕"。
@@ -1725,22 +2220,6 @@ body::after {
           wrGateMic(_pv);      // 同步 WebRTC TX 轨道门控
           console.log('[ptt] 认证后补发 PTT tx=' + _pv + ' 并同步本地状态');
         }
-        // 【诊断入口】URL 追加 ?ulawtone=1 打开页面: 认证后自动让固件发一次
-        // μ-law 自检音 (8k 1kHz→μ-law→解码→上采样→I2S), 不需按 PTT/不碰 mic。
-        // 听耳机: 干净→问题在浏览器采集/WS; 仍啸叫→问题在 μ-law/上采样固件段。
-        if (/[?&]ulawtone=1/.test(location.search) && !window.__ulawtoneFired) {
-          window.__ulawtoneFired = true;
-          setTimeout(function () { send({ t: 'ulaw_tone', ms: 6000 }); }, 500);
-        }
-        // 【诊断入口】?diagptt=1: PTT 走 DIAG-ONLY 分支, 只切音频状态、不操作电台串口。
-        // 用于把"浏览器 mic 发送链"和"电台 PTT 键控"两个变量分开:
-        //   带此参数仍啸叫 -> 与电台操作无关, 在浏览器/设备音频链;
-        //   带此参数不啸叫 -> 是电台 PTT 操作(串口/GPIO/RF)引入的干扰。
-        if (/[?&]diagptt=1/.test(location.search) && !window.__diagPttSet) {
-          window.__diagPttSet = true;
-          send({ t: 'diag_audio_only', on: true });
-          console.log('[diag] audio_only=on: PTT 不操作电台, 仅音频通路');
-        }
         // 注意: 不在这里自动 read_channels —— 200 次 EEPROM 读会占用串口锁
         // 数分钟, 冻结状态广播/VFO 回读/按键响应。改为下拉或"管理"按需触发。
         break;
@@ -1757,6 +2236,35 @@ body::after {
         // 这正是"刷新后要按好几次才能用"的根因。
         if (msg.netmode) elNet.textContent = msg.netmode;
         curFreq = msg.freq || curFreq;
+        window._lastState = msg;
+        aprsFillFromState(msg, !!window._aprsReloadPending);
+        if (window._aprsReloadPending && typeof msg.aprs_call === 'string') {
+          window._aprsReloadPending = false;
+          aprsToast('已从设备读取配置');
+        }
+        if (window._aprsSaveLabel && typeof msg.aprs_call === 'string') {
+          aprsToast(window._aprsSaveLabel);
+          window._aprsSaveLabel = '';
+        }
+        // [v1.119] 静噪门控状态回填
+        if (typeof msg.sq_gate === 'boolean') $('sq-gate-on').checked = msg.sq_gate;
+        var sqs = $('sqgate-state');
+        if (sqs) {
+          sqs.innerHTML = '电台 0x0805：<b>' + (msg.sq_state_ok ? '支持' : '不支持/旁路') +
+            '</b> · 信号：<b>' + (msg.sq_open ? '有' : '无') + '</b>';
+        }
+        // APRS 配置与 APRS-IS 状态回填已统一到 aprsFillFromState(msg)
+        var isTxt = '未启用';
+        if (msg.aprs_on) {
+          isTxt = msg.is_ver ? ('已连接 · 已上报 ' + (msg.is_tx || 0) + ' 次')
+                : (msg.is_conn ? '已连接(未验证)' : (msg.is_srv || '连接中'));
+          if (msg.is_err) isTxt += ' · ' + msg.is_err;
+        }
+        var ist = $('is-status'); if (ist) ist.textContent = 'APRS-IS：' + isTxt;
+        var ab = $('aprs-badge');
+        if (ab) { ab.textContent = msg.aprs_on ? '开启' : '关闭'; ab.className = 'aprs-badge' + (msg.aprs_on ? ' on' : ''); }
+        var ast = $('aprs-stat'); if (ast) ast.textContent = isTxt;
+        var astIn = $('aprs-stat-in'); if (astIn) astIn.textContent = isTxt;
         // 多标签页(HTTP+HTTPS 同时开着)时, 全局 trx 广播会把本页 PTT 按钮也
         // 同步成按下态, 导致本页 pointerup/leave 误发 set_ptt:false 松开
         // 别的标签页正按着的 PTT。本页一旦操作过 PTT(pttTouched)就只认自己的
@@ -1779,6 +2287,12 @@ body::after {
           }
         }
         if (!pttTouched && !pttHeld) txActive = msg.trx === 'TX';
+        // 电台 0xB5 type6 真实 TX 镜像: 在屏幕镜像 canvas 上画/擦电台同款点阵横条
+        var nextHwTx = msg.hw_tx === true;
+        if (lcdHwTxBar !== nextHwTx) {
+          lcdHwTxBar = nextHwTx;
+          if (lcdImg && lcdCtx) lcdDrawRow(LCD_TX_BAR_LINE);
+        }
         elRadio.textContent = msg.connected ? '已连接' : '未连接';
         radioConnected = !!msg.connected;
         // v1.55: 模拟屏已删除, RSSI/电池/SQL/VFO 指示全部由电台位图直接呈现
@@ -1892,8 +2406,11 @@ body::after {
   function pttUp(e) {
     if (e) e.preventDefault();
     if (pttMode === 'tap') return;
-    // 本页没在发射时, pointerup 可能是被全局广播同步出的假按下态, 不发松开
-    if (!pttHeld) return;
+    // 本页没在发射时, pointerup 可能是被全局广播同步出的假按下态, 不发松开。
+    // 但必须清掉断线期间残留的 pendingPtt=true: onclose 已把 pttHeld 复位为
+    // false, 若用户正好在断线窗口松手, 这里不清除会让 auth_ok 后自动补发一次
+    // set_ptt:true -> "人没操作电台却自己发射"。
+    if (!pttHeld) { pendingPtt = false; return; }
     txActive = false;
     pttHeld = false;
     updateUI();
@@ -1917,24 +2434,36 @@ body::after {
     startMicWorklet();
   });
 
-  // ---- 实体键盘模拟: data-k=键码, 按下发对应键, 松开发 19(停止) ----
-  var KEY_STOP = 19;
-  // 不用 authed/radioConnected 拦截: 刷新后这两个标志有竞态窗口; 服务端 send_key 自带
-  // is_connected 判断, 未认证由 send() 补发 auth + auth_required 回执兜底。
-  function keyReady() { return ws && ws.readyState === 1; }
+  // ---- 实体键盘模拟: P0-A click 单帧自释放, 普通键不发释放帧 ----
+  // 上游 CMD_0801 bit5=click 使电台 gSimulateHold=KEY_INVALID, gSimulateKey 6×10ms 后
+  // 自动松开; 本机 B2 在 key==19 时会立即清 gSimulateKey, 故 pointerup 再发 19 会
+  // 截短/吞掉单击。普通键只发一次按下帧; 19(KEY_STOP) 仅由服务端 PTT/断链清键使用。
+  var pendingKeys = [];   // WSS 断连/重连窗口内的按键意图, auth_ok 后按序补发 (3s 内有效)
+  function keyReady() { return ws && ws.readyState === 1 && authed; }
+  function queueKey(k) {
+    pendingKeys.push([k, Date.now()]);
+    if (pendingKeys.length > 8) pendingKeys.shift();
+  }
+  function flushPendingKeys() {
+    while (pendingKeys.length) {
+      var item = pendingKeys.shift();
+      if (Date.now() - item[1] > 3000) continue;   // 过期意图不补发
+      send({ t: 'send_key', k: item[0] });
+    }
+  }
   document.querySelectorAll('[data-k]').forEach(function (el) {
     var code = parseInt(el.getAttribute('data-k'), 10);
     var release = function (e) {
       if (e) e.preventDefault();
-      if (!el.classList.contains('pressed')) return;   // 防重复发停止
       el.classList.remove('pressed');
-      send({ t: 'send_key', k: KEY_STOP });
     };
     var press = function (e) {
       if (e) e.preventDefault();
-      if (!keyReady()) return;
-      el.classList.add('pressed');
-      send({ t: 'send_key', k: code });
+      el.classList.add('pressed');   // 立即视觉反馈, 不等 WSS/CAT 往返
+      var seq = (el._pressSeq = (el._pressSeq || 0) + 1);
+      setTimeout(function () { if (el._pressSeq === seq) el.classList.remove('pressed'); }, 180);
+      if (keyReady()) send({ t: 'send_key', k: code });
+      else queueKey(code);           // 断连/认证窗口不吞键
     };
     el.addEventListener('pointerdown', press);
     el.addEventListener('pointerup', release);

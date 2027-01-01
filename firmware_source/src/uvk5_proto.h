@@ -22,10 +22,19 @@
 #define UVK5_FRAME_MAX_PARAMS 254u
 #define UVK5_FRAME_MAX_WIRE   (8u + 4u + UVK5_FRAME_MAX_PARAMS)
 
-// 0x0803 屏幕转储回包: 压缩后最多 8 行 × 128 列 × 3 字节 = 3072 字节,
-// 加 payload 头/混淆 CRC 槽后整帧最大约 3085 字节。解析器缓冲按此扩容。
-#define UVK5_SCREEN_MAX_PARAMS 3076u
+// 0x0803 屏幕转储回包 (PvtTony/uv-k5-remote 式被动位图, 见 app/uart.c CMD_0803):
+//   线格式 Size = [opcode:u16][plen:u16][Diff:u8] + N×[byte][col][line]
+//   固件在无基线 (Diff=1 且 gUVK5_HaveLast=false) 时连 0 值列也发:
+//   最坏 N = 8×128 = 1024 → Size = 5 + 3072 = 3077, 整帧 = Size + 8 = 3085。
+//   UVK5_SCREEN_MAX_PARAMS 是 Size 的上限 (不是 param_len); 解析器按整帧扩容。
+#define UVK5_SCREEN_MAX_PARAMS 3077u
 #define UVK5_PARSER_BUF_LEN    (8u + UVK5_SCREEN_MAX_PARAMS)
+
+// 编译期校验: 最坏 0x0803 整帧必须能完整放入解析缓冲 (曾少 1 字节被静默丢帧)。
+#if defined(__cplusplus) && __cplusplus >= 201103L
+static_assert(UVK5_PARSER_BUF_LEN >= 8u + 5u + 8u * 128u * 3u,
+              "UVK5_PARSER_BUF_LEN < max 0x0803 frame");
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -54,17 +63,35 @@ typedef struct {
     bool     valid;
 } uvk5_frame_t;
 
+// 上游 QuanshengDock 原生 UI 元素事件帧 (nicsure/quansheng-dock-fw app/uart.c:894):
+//   0xB5 | type | val1 | val2 | val3 | len | data[len]
+//   type 6 (状态行) / 8 (S表) / 10 (DTMF) 无 data 字节; 其余按 len 携带。
+typedef struct {
+    uint8_t type;
+    uint8_t val1;
+    uint8_t val2;
+    uint8_t val3;
+    uint8_t len;
+    uint8_t data[64];
+    bool    valid;
+} uvk5_ui_frame_t;
+
 // 流式解析器
 typedef struct {
     uint8_t buf[UVK5_PARSER_BUF_LEN];
     size_t  pos;      // 已收集字节数
     size_t  need;     // 确定 Size 后的整帧长度 (Size+8)
     uint8_t sync;     // 0=期待AB,1=期待CD,2=Size低,3=Size高,4=收集中
+    uint8_t ui_sync;  // 0=标准帧; 1..5=0xB5 UI头; 6=UI data
 } uvk5_parser_t;
 
 void uvk5_parser_reset(uvk5_parser_t *p);
 // 喂入一个字节; 解析出完整帧时返回 true 并填充 frame(此时 frame->valid=true)
 bool uvk5_parser_feed(uvk5_parser_t *p, uint8_t byte, uvk5_frame_t *frame);
+// 同上, 额外解析上游 0xB5 UI 事件帧到 ui (ui 可为 NULL);
+// 标准帧返回 true, UI 帧返回 false 且 ui->valid=true。
+bool uvk5_parser_feed_ui(uvk5_parser_t *p, uint8_t byte,
+                         uvk5_frame_t *frame, uvk5_ui_frame_t *ui);
 
 /* ================= 命令码 (opcode) ================= */
 
@@ -76,14 +103,16 @@ enum {
     UVK5_CMD_RSSI         = 0x0527, // 回复 0x0528
     UVK5_CMD_ADC          = 0x0529, // 回复 0x052A
     UVK5_CMD_LOCK         = 0x052D, // 回复 0x052E
-    UVK5_CMD_HELLO2       = 0x052F,
+    // 0x052F: 关双守/交叉/DTMF/频偏并写 Timestamp、发版本、关背光 (上游 CMD_052F,
+    // 不是"第二个 hello"; QuanshengDock 主机从不调用)。仅留定义, 本机未使用。
+    UVK5_CMD_052F         = 0x052F,
     // LoseHu(本机): 读 BK4819 寄存器 (ENABLE_UART_RW_BK_REGS), 回复同 0x0601
     // 请求 [reg:u8] -> 回复 [reg:u8][value:u16]。无会话要求, 可实时读频率 (REG_38/39, 10Hz 单位)
     UVK5_CMD_BK_READ_LH   = 0x0601,
 
     // Dock 命令
     UVK5_CMD_KEY          = 0x0801, // 模拟按键 (经典)
-    UVK5_CMD_SCREEN       = 0x0803, // 屏幕转储 (经典)
+    UVK5_CMD_SCREEN       = 0x0803, // 屏幕转储 (经典; 按 PvtTony 模式按需被动拉取差分)
     UVK5_CMD_SCAN         = 0x0808, // 扫描 (经典)
     UVK5_CMD_REG_WRITE    = 0x0850, // 写 BK4819 寄存器 (经典+V3)
     UVK5_CMD_REG_READ     = 0x0851, // 读 BK4819 寄存器 (经典+V3) 回复 0x0951
@@ -114,6 +143,14 @@ enum {
     UVK5_REP_SET_FM       = 0x087A,
 };
 
+// 电台 0xB5 type 6 状态推包映射出的静噪/接收真值 (无自造 CAT 命令)
+enum {
+    UVK5_SQ_SQUELCH_OPEN = 0x01, // val2 bit6: g_SquelchLost 静噪打开(有信号)
+    UVK5_SQ_MONITOR      = 0x02, // 保留: 强制监听(静噪开)
+    UVK5_SQ_FM           = 0x04, // val1 bit5: gFmRadioMode 广播FM(不走BK4819静噪)
+    UVK5_SQ_RX_ACTIVE    = 0x08, // val2 bit7: gRxReceptionMode != RX_MODE_NONE
+};
+
 // 经典按键码 (对应固件 driver/keyboard.h 的 KEY_Code_e)
 enum {
     UVK5_KEY_0 = 0, UVK5_KEY_1, UVK5_KEY_2, UVK5_KEY_3, UVK5_KEY_4,
@@ -122,6 +159,13 @@ enum {
     UVK5_KEY_STAR, UVK5_KEY_F, UVK5_KEY_PTT, UVK5_KEY_SIDE2,
     UVK5_KEY_SIDE1, UVK5_KEY_INVALID
 };
+
+// 上游 nicsure/quansheng-dock-fw app/uart.c:681 CMD_0801:
+//   const bool click = pCmd->Key & 32;
+//   gSimulateHold = click ? KEY_INVALID : key;
+// 即 0x0801 的 bit5 是"单帧自释放"位: 普通键带上此位后无需释放帧,
+// 丢帧最多表现为"本次没按上", 不会变成永久卡键。PTT 保持 hold 语义不加此位。
+#define UVK5_KEY_CLICK 0x20
 
 // 调制 (V3 线上值; 经典 0x0872 用固件枚举)
 enum { UVK5_MOD_FM = 0, UVK5_MOD_AM = 1 };

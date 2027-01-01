@@ -37,6 +37,13 @@ char *webrtc_bridge_pull_msg(void);
 /* type: "answer" | "candidate" | "bye"; sdp/candidate 为对应文本; size 为长度.
  * 返回 0 成功. */
 int  webrtc_bridge_on_signal(const char *type, const char *payload, int size);
+/* v1.144: 带 WSS 会话槽位的信令入口 (sess: https_server s_ws 下标, -1=无).
+ * hello 返回 1 表示当前已有活跃媒体链路, 本次新会话 hello 被忽略(回 busy);
+ * 其它类型返回 0/-1 同旧语义。 */
+int  webrtc_bridge_on_signal_ex(const char *type, const char *payload, int size, int sess);
+/* v1.144: 当前媒体归属会话槽位 (-1=无); 以及 WSS 会话结束通知. */
+int  webrtc_bridge_owner_session(void);
+void webrtc_bridge_on_ws_close(int sess);
 
 /* 触发重新协商 (浏览器接入后发 offer). */
 void webrtc_bridge_trigger_offer(void);
@@ -55,6 +62,10 @@ void webrtc_bridge_on_mic_pcm(const int16_t *pcm, size_t n);
 /* esp_peer 收到远端 A-law -> 解码 PCM -> 交给注册的播放回调 (由 C++ 侧设置). */
 typedef void (*webrtc_play_cb_t)(const int16_t *pcm, size_t n);
 void webrtc_bridge_set_play_cb(webrtc_play_cb_t cb);
+
+/* [v1.123] OTA 全局静默: 让 enc / peer / send 三个 WebRTC 任务空转并停诊断刷屏,
+ * 把 CPU 与内部 RAM 全部让给 Flash 擦写; on=false 恢复。 */
+void webrtc_bridge_set_quiet(bool on);
 
 #ifdef __cplusplus
 }

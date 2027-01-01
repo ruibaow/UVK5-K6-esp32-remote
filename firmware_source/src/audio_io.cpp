@@ -15,8 +15,7 @@ AudioIO audioIO;
 
 AudioIO::AudioIO()
     : _rx_cb(nullptr), _inited(false), _tx_q(nullptr),
-      _rx_task(nullptr), _tx_task(nullptr),
-      _tone_ms(0), _tone_phase(0.0f) {}
+      _rx_task(nullptr), _tx_task(nullptr) {}
 
 // ---- μ-law 编解码 (标准 G.711) ----
 uint8_t audio_ulaw_encode(int16_t pcm) {
@@ -122,12 +121,6 @@ void AudioIO::flush_tx() {
     if (_inited) i2s_zero_dma_buffer(I2S_ADC_NUM);
 }
 
-void AudioIO::start_tone(int ms) {
-    if (_tx_q) xQueueReset(_tx_q);   // 清掉残留语音帧
-    _tone_phase = 0.0f;
-    _tone_ms = ms;
-}
-
 bool AudioIO::is_tx_idle() {
     if (!_tx_q) return true;
     UBaseType_t left = uxQueueMessagesWaiting(_tx_q);
@@ -214,21 +207,6 @@ void AudioIO::tx_task() {
     // 双槽格式: 同一样本复制进 L/R 两槽, 保证 DAC1(GPIO25) 槽位有数据
     uint16_t dac[AUDIO_FRAME_SAMPLES * 2];
     while (_inited) {
-        if (_tone_ms > 0) {
-            // 1kHz 测试音, 幅度±30000, 走与语音相同的衰减/DAC 路径 (诊断用)
-            for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
-                float s = sinf(_tone_phase) * 30000.0f;
-                _tone_phase += 6.2831853f / 8000.0f;   // 1kHz @ 8kHz
-                if (_tone_phase > 6.2831853f) _tone_phase -= 6.2831853f;
-                uint16_t v = (uint16_t)(((int32_t)s >> TX_DAC_SHIFT) ^ 0x8000);
-                dac[2 * i] = v;
-                dac[2 * i + 1] = v;
-            }
-            size_t written = 0;
-            i2s_write(I2S_ADC_NUM, dac, sizeof(dac), &written, pdMS_TO_TICKS(40));
-            _tone_ms -= 20;
-            continue;
-        }
         if (xQueueReceive(_tx_q, &frame, pdMS_TO_TICKS(50)) == pdTRUE) {
             for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
                 uint16_t v = (uint16_t)(((int32_t)audio_ulaw_decode(frame.data[i]) >> TX_DAC_SHIFT) ^ 0x8000);

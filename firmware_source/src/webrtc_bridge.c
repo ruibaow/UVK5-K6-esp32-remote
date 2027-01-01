@@ -4,12 +4,14 @@
  * 信令改为"轮询队列", 适配正式固件手写 mbedTLS 同步 server.
  * ========================================================================= */
 #include "webrtc_bridge.h"
+#include "task_psram.h"
 
 #ifdef UVK5_WEBRTC
 
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -28,6 +30,12 @@ static esp_peer_handle_t g_peer = NULL;
 static volatile bool g_active = false;
 static volatile bool g_connected = false;   /* peer CONNECTED 门控: 未建链不编码/发送音频 */
 static volatile bool g_stopped = false;     /* 审计③(v1.82): 浏览器 BYE 主动停止, 抑制 disconnect 触发的重建 */
+/* v1.114 连接看门狗: 记录最近一次"连接尝试/断开"的 tick。0 = 当前无需计时(已连通或会话结束)。
+ * 目的: 根治"假连接"——会话在进行(g_active)却长时间连不上(CONNECTED 回调不来,
+ * libpeer 卡 state=6), 设备停发音频, 前端 NetEq 用 PLC/舒适噪声填满 = 持续沙沙声。
+ * 现象: 刷新浏览器(前端重连)无效、必须重启设备才好。看门狗让设备自行 close+open
+ * 全新 agent 重连, 不再依赖前端 hello 或重启。正常握手 <几秒, 12s 阈值绝不误伤。 */
+static volatile TickType_t g_conn_attempt_tick = 0;
 static volatile bool g_offer_pending = false;
 /* v1.80: 断链后请求"彻底重建 agent"(close+open)。
  * 回调 peer_state_cb 由 main_loop 内部同步调用, 绝不能在回调里 close/free
@@ -41,6 +49,11 @@ static volatile bool g_restart_pending = false;
  * 之前就被出站循环推下去, 浏览器用它建 PC, 随后 hello 重建的新 offer 被
  * "已有 PC" 忽略 -> ICE/DTLS 参数错配, 卡 state=6。必须闸住到 hello 为止。 */
 static volatile bool g_sig_ready = false;
+/* v1.144: 当前 WebRTC 媒体链路的归属 WSS 会话槽位 (https_server s_ws 下标, -1=无).
+ * 用于识别"新页面/新客户端"的 hello: 已有 CONNECTED 媒体时, 其它槽位的 hello
+ * 不再关闭重建 agent(原会话继续出音), 新页面改走 WSS 音频回退并排队等待。 */
+static volatile int g_owner_sess = -1;
+static volatile bool g_ota_quiet = false;     /* [v1.123] OTA 全局静默 */
 static QueueHandle_t g_out_q = NULL;          /* char* -> 浏览器 (SSE 改为轮询拉取) */
 static webrtc_play_cb_t g_play_cb = NULL;
 
@@ -51,8 +64,10 @@ static webrtc_play_cb_t g_play_cb = NULL;
  *    证明 audio_info 采样率与真实采集解耦, SDP 的 opus/48000/2 是 RTP 时钟率(RFC7587);
  *  - 官方 peer_ut.c:807 Opus 发送 pts=i*20(毫秒), 与本项目 pts+=20 一致;
  *  - libpeer 库按 codec=111(Opus) 自动把 RTP 时钟设为 48000, calc_timestamp=pts*clock/1000。
- * 因此: 设备仍 8k 直采(160 样本/20ms), Opus 以 8k mono 编码, pts 仍每帧 +20, 浏览器用
- * Opus 解码(自带 PLC 抗丢包)。SDP 声明 48000 只是时钟基准, 不代表要升采样。 */
+ * 全链 48kHz 零重采样改造: I2S/ES8388/Opus/WSS/APRS 统一 48kHz,
+ * 设备 48k 直采(960 样本/20ms), Opus 以 48k mono 编码 (WebRTC/浏览器原生 48k,
+ * 与 SDP 的 opus/48000/2 和 RTP 时钟 48000 完全一致), pts 每帧 +20。
+ * 任何一层都不做重采样, 彻底消除历史上多次重采样造成的语音劣化。 */
 /* Opus 单帧上限 1275 字节(RFC6716)。v1.93/94 写死 320 输出缓冲, 而官方
  * esp_audio_enc_out_frame_t.len 要求 >= get_frame_size 推荐输出大小, 320 偏小
  * 可能让库越界写 -> v1.94 LoadProhibited 堆破坏疑点之一。放宽到 1280 一次到位。 */
@@ -64,20 +79,21 @@ static void *g_dec_hd = NULL;   /* Opus -> PCM16 */
 static int opus_init(void)
 {
     esp_opus_enc_config_t enc_cfg = ESP_OPUS_ENC_CONFIG_DEFAULT();
-    enc_cfg.sample_rate = 8000;
+    enc_cfg.sample_rate = 48000;
     enc_cfg.channel = ESP_AUDIO_MONO;
     enc_cfg.bits_per_sample = ESP_AUDIO_BIT16;
-    /* v1.102: 24k -> 32k。带内 FEC 需要额外冗余码率, 官方 8k/20ms 范围
-     * 6000-128000; 32k 给 FEC 留余量, 仍远低于 G711A 的 64k。 */
-    enc_cfg.bitrate = 32000;
+    /* v1.140: 48k 全链对齐官方 esp_opus_enc.h:84/99-110。
+     * 32k+FEC 是 8kHz 时代遗留(当时 8k/20ms 范围 6000-128000); 48k/20ms 合法范围
+     * 是 30000-510000, 32k 紧贴下限且被带内 FEC 再吃掉一部分, 实际语音码率过低
+     * -> 低码率量化产生人声颤音/水声。恢复官方默认 bitrate=90000 (225B/帧,
+     * 远小于 OPUS_TX_BUF_SIZE=1280, 局域网约 11.25KB/s)。 */
+    enc_cfg.bitrate = 90000;
     enc_cfg.frame_duration = ESP_OPUS_ENC_FRAME_DURATION_20_MS;
     enc_cfg.application_mode = ESP_OPUS_ENC_APPLICATION_VOIP;
-    enc_cfg.complexity = 0;    /* 低复杂度, 省 CPU (S3 余量充足但保守) */
-    /* v1.102: 开带内前向纠错 (OPUS_SET_INBAND_FEC), 外网丢包时用冗余帧恢复,
-     * 对齐官方 esp_opus_enc.h:91 enable_fec 与 README 抗丢包特性。
-     * 反汇编确认库确实读取该字段(esp_opus_enc.c.obj +0x202 l16ui a9,a2,28)。
-     * 不动 DTX(电台底噪会误判)/VBR(保持恒定码率便于带宽核算)。 */
-    enc_cfg.enable_fec = true;
+    enc_cfg.complexity = 0;    /* 官方默认 0, 低复杂度省 CPU */
+    /* 官方默认 enable_fec=false: 局域网实测丢包=0, FEC 无收益只占码率。
+     * 不动 DTX(电台底噪会误判)/VBR(保持恒定码率便于带宽核算)/PLC(解码端保留兜底)。 */
+    enc_cfg.enable_fec = false;
     enc_cfg.enable_dtx = false;
     enc_cfg.enable_vbr = false;
     int e = esp_opus_enc_open(&enc_cfg, sizeof(enc_cfg), &g_enc_hd);
@@ -85,7 +101,7 @@ static int opus_init(void)
         ESP_LOGE(TAG, "opus enc open failed: %d", e); return -1;
     }
     esp_opus_dec_cfg_t dec_cfg = ESP_OPUS_DEC_CONFIG_DEFAULT();
-    dec_cfg.sample_rate = 8000;
+    dec_cfg.sample_rate = 48000;
     dec_cfg.channel = ESP_AUDIO_MONO;
     dec_cfg.frame_duration = ESP_OPUS_DEC_FRAME_DURATION_20_MS;
     dec_cfg.self_delimited = false;
@@ -94,7 +110,7 @@ static int opus_init(void)
     if (e != ESP_AUDIO_ERR_OK || !g_dec_hd) {
         ESP_LOGE(TAG, "opus dec open failed: %d", e); return -1;
     }
-    ESP_LOGI(TAG, "Opus codec ready 8k mono 20ms bitrate=%d fec=%d (Espressif esp_audio_codec)",
+    ESP_LOGI(TAG, "Opus codec ready 48k mono 20ms bitrate=%d fec=%d (Espressif esp_audio_codec)",
              enc_cfg.bitrate, (int)enc_cfg.enable_fec);
     return 0;
 }
@@ -176,14 +192,30 @@ static void flush_out_q(void)
     while (xQueueReceive(g_out_q, &s, 0) == pdTRUE) free(s);
 }
 
-/* v1.84: 新 WSS 会话开始 -> 旧会话的 offer/candidate 全部作废, 在 hello 前不推送。 */
+/* [审计修复] 多 WSS 会话共存: 已有活跃 WebRTC 媒体时, 新控制连接(新标签/新设备)
+ * 不得清 g_sig_ready 或 flush_out_q —— 否则正在通话的页面从此收不到 ICE/信令。
+ * 无活跃媒体时维持原行为(新会话开始即作废旧队列, 等 hello 重建);
+ * 新页面要接管媒体须显式发 hello, 由 hello 分支统一 flush+重建 agent。 */
 void webrtc_bridge_on_ws_open(void)
 {
+    if (g_connected) return;
     g_sig_ready = false;
     flush_out_q();
 }
 
 bool webrtc_bridge_sig_ready(void) { return g_sig_ready; }
+
+/* v1.144: WSS 会话结束时调用; 若结束的是当前媒体归属会话, 释放归属,
+ * 让排队中的其他页面(或刷新后的新页面)下一次 hello 可正常接管重建。 */
+void webrtc_bridge_on_ws_close(int sess)
+{
+    if (sess >= 0 && sess == g_owner_sess) {
+        g_owner_sess = -1;
+        ESP_LOGI(TAG, "owner ws sess=%d closed -> owner cleared", sess);
+    }
+}
+
+int webrtc_bridge_owner_session(void) { return g_owner_sess; }
 
 /* ---- esp_peer 回调 ---- */
 /* 连接生命周期(v1.81):
@@ -207,6 +239,7 @@ static int peer_state_cb(esp_peer_state_t state, void *ctx)
     ESP_LOGI(TAG, "[diag] peer state=%d @%ums", state, (unsigned)xTaskGetTickCount());
     if (state == ESP_PEER_STATE_CONNECTED) {
         g_connected = true;
+        g_conn_attempt_tick = 0;   /* v1.114: 已连通, 停止看门狗计时 */
         ESP_LOGI(TAG, "[diag] CONNECTED @%ums -> g_connected=1", (unsigned)xTaskGetTickCount());
     } else if (state == ESP_PEER_STATE_CLOSED || state == ESP_PEER_STATE_DISCONNECTED ||
                state == ESP_PEER_STATE_CONNECT_FAILED) {
@@ -217,6 +250,9 @@ static int peer_state_cb(esp_peer_state_t state, void *ctx)
          * 此处只置标志, 真正的 close/free 交给 peer_task 主循环(回调在
          * main_loop 栈内, 直接 close 会 use-after-free)。 */
         g_connected = false;
+        /* v1.114: 断链后启动看门狗计时(仅会话仍活跃时; BYE 主动停止由 g_stopped 挡掉) */
+        if (g_active && !g_stopped && g_conn_attempt_tick == 0)
+            g_conn_attempt_tick = xTaskGetTickCount();
         /* v1.97 诊断: 断链时刻(ms), 对照 RX 静音是否恰在此时开始 */
         ESP_LOGI(TAG, "[diag] LINK DOWN state=%d @%ums -> g_connected=0",
                  state, (unsigned)xTaskGetTickCount());
@@ -261,7 +297,9 @@ static int peer_audio_cb(esp_peer_audio_frame_t *frame, void *ctx)
     size_t n = (size_t)frame->size;
     if (n > OPUS_TX_BUF_SIZE) n = OPUS_TX_BUF_SIZE;
     int ns = opus_decode(frame->data, n, pcm);
-    if (ns > 0 && g_play_cb) g_play_cb(pcm, (size_t)ns);
+    if (ns > 0) {
+        if (g_play_cb) g_play_cb(pcm, (size_t)ns);
+    }
     return 0;
 }
 
@@ -281,7 +319,7 @@ static int peer_audio_cb(esp_peer_audio_frame_t *frame, void *ctx)
  *             -> g_opus_q -> opus_send_task(独立 20ms 发送任务, 等价 pc_send)
  *  队列满直接丢帧(实时流语义)。g_peer 的发送与 close/open 由 g_peer_mtx 互斥。 */
 #define MIC_ENC_Q_DEPTH 16
-#define MIC_PCM_SAMPLES 160
+#define MIC_PCM_SAMPLES 960   /* 48kHz mono, 20ms = 960 样本 (零重采样) */
 #define OPUS_TX_Q_DEPTH 8
 typedef struct {
     int16_t pcm[MIC_PCM_SAMPLES];
@@ -320,6 +358,7 @@ static void mic_enc_task(void *arg)
              (unsigned)xTaskGetTickCount(), (void *)g_mic_enc_q);
 
     while (1) {
+        if (g_ota_quiet) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         loops++;
         /* v1.98: 无条件 ALIVE 心跳, 每秒一次, 与队列/编码完全无关。
          * 只要任务在调度就一定有此行; 没有 => 任务没起来/被永久阻塞/优先级饿死。 */
@@ -384,6 +423,7 @@ static void opus_send_task(void *arg)
     uint32_t sent = 0, skip = 0;
     TickType_t dbg_tick = xTaskGetTickCount();
     while (1) {
+        if (g_ota_quiet) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         while (g_opus_q && xQueueReceive(g_opus_q, &of, 0) == pdTRUE) {
             /* 先判 connected 再拿锁; 拿到锁后再判一次, 防 close/open 竞态 */
             if (g_connected && g_peer_mtx &&
@@ -421,6 +461,7 @@ static void flush_opus_q(void)
 
 void webrtc_bridge_on_mic_pcm(const int16_t *pcm, size_t n)
 {
+    if (g_ota_quiet) return;
     /* v1.97 诊断(audio_rx 任务内): 每秒统计采集端喂帧数, 与编码侧 await 对照。
      * 若采集端在涨而编码侧 await=0, 说明断链门控掐断(g_connected=0);
      * 若采集端本身=0, 则是 audio_rx 没喂帧(射频/静噪侧问题)。 */
@@ -445,6 +486,14 @@ void webrtc_bridge_on_mic_pcm(const int16_t *pcm, size_t n)
 }
 
 void webrtc_bridge_set_play_cb(webrtc_play_cb_t cb) { g_play_cb = cb; }
+
+void webrtc_bridge_set_quiet(bool on) {
+    g_ota_quiet = on;
+    if (on) {
+        if (g_mic_enc_q) xQueueReset(g_mic_enc_q);
+        if (g_opus_q) xQueueReset(g_opus_q);
+    }
+}
 
 /* 远端候选二次过滤: 只放行 UDP + 私有 IPv4。
  * 与前端 wrCandidateOk 同源 (官方 issue #119: esp_peer 只支持 UDP, remote 候选上限 10)。
@@ -481,7 +530,7 @@ static bool remote_candidate_ok(const char *cand)
 }
 
 /* ---- 浏览器 -> esp_peer 信令 ---- */
-int webrtc_bridge_on_signal(const char *type, const char *payload, int size)
+int webrtc_bridge_on_signal_ex(const char *type, const char *payload, int size, int sess)
 {
     if (!g_peer) return -1;
     g_active = true;
@@ -509,6 +558,8 @@ int webrtc_bridge_on_signal(const char *type, const char *payload, int size)
         g_connected = false;
         g_stopped = true;
         g_sig_ready = false;   /* v1.84: 该会话结束, 停止向其推送 peer 信令 */
+        g_owner_sess = -1;     /* v1.144: 主动停止, 释放媒体归属 */
+        g_conn_attempt_tick = 0;   /* v1.114: 会话结束, 看门狗停止计时 */
         if (g_peer) esp_peer_disconnect(g_peer);
         ESP_LOGI(TAG, "BYE -> disconnect, stopped");
         return 0;
@@ -523,17 +574,34 @@ int webrtc_bridge_on_signal(const char *type, const char *payload, int size)
          * 候选槽位干净。重建分支末尾会自己发新 offer, 不依赖本条 hello 存活。 */
         g_active = true;
         g_stopped = false;   /* BYE 后重新进入: 解除停止态, 允许断链重建 */
+        /* v1.144: 活跃会话保护。已有 CONNECTED 媒体链路(owner 会话在线)时,
+         * 来自其他 WSS 槽位的 hello(新标签/第二台设备)不得杀原会话重建 agent;
+         * 返回 1 由 https_server 回 busy, 新页面走 WSS 音频回退并定时重试排队。
+         * 同一槽位/owner 失效(-1)/未连通时, 维持原逻辑 close+open 全新 agent。 */
+        if (g_connected && sess >= 0 && g_owner_sess >= 0 && sess != g_owner_sess) {
+            ESP_LOGI(TAG, "hello from sess=%d ignored (media active on sess=%d)",
+                     sess, g_owner_sess);
+            return 1;
+        }
+        g_owner_sess = sess;
         /* v1.84: 先清掉旧 agent 残留 offer, 再放行出站, 保证浏览器拿到的
          * 第一个 offer 必然来自本次 hello 之后新建的 agent(fresh ICE 参数)。 */
         flush_out_q();
         g_sig_ready = true;
         g_restart_pending = true;
-        ESP_LOGI(TAG, "hello -> restart agent (fresh candidates)");
+        g_conn_attempt_tick = xTaskGetTickCount();   /* v1.114: 新握手开始计时 */
+        ESP_LOGI(TAG, "hello -> restart agent (fresh candidates, sess=%d)", sess);
         return 0;
     } else {
         return 0;
     }
     return esp_peer_send_msg(g_peer, &m);
+}
+
+/* 兼容旧调用 (HTTP WS / OTA): 无会话槽位 */
+int webrtc_bridge_on_signal(const char *type, const char *payload, int size)
+{
+    return webrtc_bridge_on_signal_ex(type, payload, size, -1);
 }
 
 bool webrtc_bridge_active(void) { return g_active; }
@@ -552,9 +620,14 @@ void webrtc_bridge_trigger_offer(void)
  * 干净的候选槽位。cfg 全部为函数内局部(与官方 peer_demo 一致), 不跨重开复用。 */
 static int peer_open_new(void)
 {
-    /* 官方 peer_demo 同款收窄缓冲: 默认 send_pool=400KB / data_ch=100KB×2 /
-     * jitter=100KB 合计约 700KB 对纯音频(8k mono, 20ms/160B)严重浪费。
-     * 这里按官方示例收窄, 只保留够用的小缓冲。 */
+    /* 缓冲配置: data_ch 维持 peer_demo 收窄值(1536 > 一个 MTU), RTP 侧按
+     * 官方 peer_ut.c:2607-2613 已验证的中等档放开, 走 PSRAM(空闲约 8MB)。
+     * 原先沿用 peer_demo 的 send_pool=1024 / send_queue_num=10 / jitter=1024,
+     * 纯音频 48k mono 20ms 90000bps 约 225B/帧, 10 槽仅 200ms 重传窗口;
+     * 而 esp_peer_default.h:43-45 明确: RTP 资源不足会禁用 NACK 重传与丢包
+     * 报告, 偶发网络尖峰丢帧无法补回 -> 直接听感卡顿。
+     * 现 32KB pool / 64 槽 / 16KB jitter 约 1.28s NACK 窗口, 足以覆盖
+     * 局域网偶发 500ms 尖峰; cache_timeout 仍为默认 100ms, 不增加正常延迟。 */
     /* 审计修复①(v1.82): agent_recv_timeout 100 -> 500, 对齐官方 doorbell
      * webrtc.c:604。100ms 偏激进, 实测多次 "Detected DTLS connection close
      * ret -30848"(issue#205: agent_recv 读超时映射)误判断链 -> 立即重建。
@@ -563,10 +636,18 @@ static int peer_open_new(void)
         .agent_recv_timeout = 500,
         .data_ch_cfg = { .recv_cache_size = 1536, .send_cache_size = 1536 },
         .rtp_cfg = {
-            .audio_recv_jitter = { .cache_size = 1024 },
-            .send_pool_size = 1024,
-            .send_queue_num = 10,
+            .audio_recv_jitter = { .cache_size = 16 * 1024 },
+            .send_pool_size = 32 * 1024,
+            .send_queue_num = 64,
+            .max_resend_count = 3,
         },
+        /* v1.147: 设备侧 STUN binding 保活默认 5 次×6s=30s 无响应即判对端掉线
+         * 并重建 agent。2027-01-01 实测 RX 期 115.7s 出现一次 "Peer not response
+         * for binding after 30000", 而当时设备仍正常收发 RTP(sent=51/s, 浏览器侧
+         * 无异常), 属误判断链。提高到 10 次(60s): 保留真失联兜底, 又避免短时
+         * STUN 响应缺失就重建。0xFF 可完全禁用(交给对端 close_notify/浏览器
+         * hello 主导重连), 但建议保留兜底。 */
+        .alive_binding_retries = 10,
     };
     esp_peer_cfg_t cfg = {
         .audio_dir = ESP_PEER_MEDIA_DIR_SEND_RECV,
@@ -613,6 +694,7 @@ static void peer_task(void *arg)
     TickType_t dbg_tick = xTaskGetTickCount();
 
     while (1) {
+        if (g_ota_quiet) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         esp_peer_main_loop(g_peer);
         /* v1.101 诊断: 实测 main_loop 循环频率(旧版把发送挂在它后面, 被拖到 ~18 帧/s) */
         loops++;
@@ -621,6 +703,26 @@ static void peer_task(void *arg)
             ESP_LOGI(TAG, "[diag] peer_loop=%u/s", loops);
             loops = 0;
             dbg_tick = now;
+        }
+
+        /* v1.114 连接看门狗 —— 根治"假连接卡死, 必须重启设备"疑难症。
+         * 触发条件(全部满足才动, 绝不误伤正常连接):
+         *   1) g_active   : 浏览器在会话中(收到过 answer/candidate/hello)
+         *   2) !g_stopped : 用户没主动 BYE 停止
+         *   3) !g_connected: 没连上(CONNECTED 回调没来)
+         *   4) g_conn_attempt_tick != 0 : 有正在进行的连接尝试(hello/断链已置起点)
+         *   5) 超过 12s 仍未连上
+         * 满足则清 g_conn_attempt_tick=0 并置重建标志, 复用下方 v1.80 的
+         * close+open 全新 agent 路径重新发 offer, 让前端重新握手。重建分支末尾
+         * 会重设计时起点, 若再次卡住则 12s 后再试 —— 形成自愈循环, 无需重启。
+         * 正常握手 <3s 即 CONNECTED(回调里清零 tick), 绝不会触发此看门狗。
+         * 前端主动 BYE 时 g_stopped=1 + tick=0, 也不会触发(不打扰已停止会话)。 */
+        if (g_active && !g_stopped && !g_connected && g_conn_attempt_tick != 0 &&
+            (now - g_conn_attempt_tick) >= pdMS_TO_TICKS(12000)) {
+            ESP_LOGW(TAG, "[diag] WATCHDOG: no CONNECTED for 12s (active=%d stopped=%d) -> force agent restart",
+                     (int)g_active, (int)g_stopped);
+            g_conn_attempt_tick = 0;
+            g_restart_pending = true;
         }
 
         /* v1.80: 断链后彻底重建 agent(close+open)。必须在 main_loop 返回后
@@ -654,6 +756,10 @@ static void peer_task(void *arg)
             } else {
                 ESP_LOGE(TAG, "agent reopen FAILED ret=%d", rr);
             }
+            /* v1.114: 重建后重设计时起点, 给新一轮握手 12s 窗口。
+             * 仅会话仍活跃且未连上时才计时; 若此刻恰好已 CONNECTED 则 tick 保持 0。 */
+            if (g_active && !g_stopped && !g_connected)
+                g_conn_attempt_tick = xTaskGetTickCount();
             loops = 0;
             dbg_tick = xTaskGetTickCount();
             continue;
@@ -678,7 +784,9 @@ int webrtc_bridge_init(void)
     if (!g_peer_mtx) g_peer_mtx = xSemaphoreCreateMutex();
     if (!g_peer_mtx) return -7;
     /* v1.94: Opus 编码专用队列 + 高栈任务 (audio_rx 4KB 栈装不下 Opus 编码器) */
-    if (!g_mic_enc_q) g_mic_enc_q = xQueueCreate(MIC_ENC_Q_DEPTH, sizeof(mic_enc_frame_t));
+    /* 48kHz 单帧 1920B, 16 帧 = 30KB: 放 PSRAM, 不挤占内部 RAM */
+    if (!g_mic_enc_q) g_mic_enc_q = xQueueCreateWithCaps(MIC_ENC_Q_DEPTH, sizeof(mic_enc_frame_t), MALLOC_CAP_SPIRAM);
+    if (!g_mic_enc_q) g_mic_enc_q = xQueueCreate(8, sizeof(mic_enc_frame_t));
     if (!g_mic_enc_q) return -3;
     /* v1.95: 编码帧 -> 发送队列; v1.101: 由独立 opus_send_task 消费(等价官方 pc_send) */
     if (!g_opus_q) g_opus_q = xQueueCreate(OPUS_TX_Q_DEPTH, sizeof(opus_tx_frame_t));
@@ -736,7 +844,7 @@ int webrtc_bridge_init(void)
      * 剩约 32KB, 静态占用 22%, 空间充足。栈放 PSRAM 见 v1.100 注释。 */
     /* v1.100: enc 栈已移入 PSRAM, 内部 RAM 只放 peer_task 20KB, 充裕。
      * 失败同样让 init 显式失败。 */
-    BaseType_t r_peer = xTaskCreate(peer_task, "webrtc_peer", 20 * 1024, NULL, 5, NULL);
+    BaseType_t r_peer = xTaskCreatePSRAM(peer_task, "webrtc_peer", 20 * 1024, NULL, 5, NULL);
     ESP_LOGI(TAG, "[diag] task webrtc_peer create ret=%d int=%u psram=%u",
              (int)r_peer, heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -747,8 +855,8 @@ int webrtc_bridge_init(void)
     /* v1.101: 独立发送任务(等价官方 "pc_send", scheduler stack=4KB)。官方在
      * CONNECTED 时创建; 这里 init 创建, 内部 g_connected=false 时不发送, 等价。
      * 用 8KB 内部 RAM 给 esp_peer_send_audio 内部 SRTP 加密留余量。 */
-    BaseType_t r_send = xTaskCreatePinnedToCore(opus_send_task, "webrtc_send",
-                                                8 * 1024, NULL, 5, NULL, 1);
+    BaseType_t r_send = xTaskCreatePinnedPSRAM(opus_send_task, "webrtc_send",
+                                               8 * 1024, NULL, 5, NULL, 1);
     ESP_LOGI(TAG, "[diag] task webrtc_send create ret=%d int=%u psram=%u",
              (int)r_send, heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              heap_caps_get_free_size(MALLOC_CAP_SPIRAM));

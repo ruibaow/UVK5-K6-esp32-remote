@@ -81,9 +81,43 @@ void uvk5_parser_reset(uvk5_parser_t *p) {
     p->pos = 0;
     p->need = 0;
     p->sync = 0;
+    p->ui_sync = 0;
 }
 
-bool uvk5_parser_feed(uvk5_parser_t *p, uint8_t byte, uvk5_frame_t *frame) {
+// 上游 0xB5 UI 元素帧: [0xB5, type, val1, val2, val3, len] (本电台 type 6/8 无 data)
+// ui_sync: 1..5 = 已收头字节数 (buf[0..5]), 收满 6 字节立即校验并输出。
+static bool feed_ui(uvk5_parser_t *p, uint8_t byte, uvk5_ui_frame_t *ui) {
+    if (p->ui_sync == 0 || p->ui_sync > 5) return false;
+    // ui_sync=1 时 buf[0]=0xB5 已存; 之后 5 字节头依次落 buf[1..5]
+    p->buf[p->ui_sync] = byte;
+    p->ui_sync++;
+    if (p->ui_sync != 6) return false;
+
+    const uint8_t type = p->buf[1];
+    const uint8_t len  = p->buf[5];
+    // 本电台固件只推 type 6(状态行) / 8(S表), 兼容上游 type 10(DTMF);
+    // 上游 nicsure 全部 UI 类型也仅 0..10。任何其它 type 说明是把标准
+    // CAT 帧混淆载荷里的 0xB5 字节误当成了 UI 头, 立刻放弃这 6 字节
+    // 重新同步 AB CD, 绝不吞掉后续整帧 (曾致 0x051B 超时)。
+    if ((type != 6 && type != 8 && type != 10) ||
+        (type == 6 && len > 250)) {   // 电量 len = mV/40, 满电约 200
+        p->ui_sync = 0;
+        return false;
+    }
+    p->ui_sync = 0;
+    if (ui) {
+        ui->type = type;
+        ui->val1 = p->buf[2];
+        ui->val2 = p->buf[3];
+        ui->val3 = p->buf[4];
+        ui->len  = len;
+        memset(ui->data, 0, sizeof(ui->data));
+        ui->valid = true;
+    }
+    return false;
+}
+
+static bool feed_std(uvk5_parser_t *p, uint8_t byte, uvk5_frame_t *frame) {
     switch (p->sync) {
     case 0: // 找 0xAB
         if (byte == 0xAB) {
@@ -162,6 +196,24 @@ bool uvk5_parser_feed(uvk5_parser_t *p, uint8_t byte, uvk5_frame_t *frame) {
         uvk5_parser_reset(p);
         return ok;
     }
+}
+
+bool uvk5_parser_feed_ui(uvk5_parser_t *p, uint8_t byte,
+                         uvk5_frame_t *frame, uvk5_ui_frame_t *ui) {
+    if (p->ui_sync != 0) {
+        feed_ui(p, byte, ui);
+        return false;   // UI 帧始终返回 false, 与 rx_task 的 if/else if 分支约定一致
+    }
+    if (p->sync == 0 && byte == 0xB5) {
+        p->ui_sync = 1;
+        p->buf[0] = byte;
+        return false;
+    }
+    return feed_std(p, byte, frame);
+}
+
+bool uvk5_parser_feed(uvk5_parser_t *p, uint8_t byte, uvk5_frame_t *frame) {
+    return uvk5_parser_feed_ui(p, byte, frame, NULL);
 }
 
 /* ================= 载荷构建助手 ================= */

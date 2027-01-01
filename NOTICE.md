@@ -1,8 +1,8 @@
 # 版权与第三方组件声明（NOTICE）
 
-本项目（UV-K5 ESP32 Remote Controller，Designed by BI4IXO）自身代码采用 **MIT 许可证**。
+本项目（UV-K5 ESP32 Remote Controller，Designed by BI4IXO）自身代码采用 **GNU GPL-3.0 许可证**（见 `LICENSE`）。
 项目中包含 / 参考了下列第三方开源组件与项目，其版权归各自作者所有，并按各自许可证执行。
-请在使用、修改、再分发本项目时同时遵守这些条款。
+请在使用、修改、再分发本项目时同时遵守这些条款；再分发本项目二进制时须按 GPL-3.0 同时提供完整对应源代码。
 
 ---
 
@@ -16,6 +16,16 @@
 
 > 说明：以上库通过 S3 环境 `platformio.ini` 的 `lib_deps` 由 PlatformIO 在编译时**联网自动拉取**，源码不随本仓库分发；编译时需保持联网（首次拉库）。许可证原文随附于 `third_party_licenses/`。
 > LGPL 组件的使用以其原始许可证为准；本项目的源代码可自由使用不改变这些库的许可性质。
+
+### 1.1 已随源码引入的 GPL-3.0 协议模块
+
+本项目自 v1.118 起采用 GPL-3.0，并直接引入以下上游纯 C++ 协议模块（保持原文件、原版权与 GPL-3.0 许可，见 `firmware_source/src/aprs_vendor/LICENSE`）：
+
+| 上游项目 | 引入模块 | 用途 | 许可证 | 链接 |
+|---|---|---|---|---|
+| oumike/platy-aprs | `src/ax25/*`、`src/aprs/*`、`src/kiss/*`、`src/util/geo.*` | AX.25 UI 帧与 TNC2 编解码、APRS 信息字段解析/编码、门控规则、SmartBeaconing、APRS-IS passcode、KISS 帧、地理计算 | **GPL-3.0** | https://github.com/oumike/platy-aprs |
+
+本项目仅引入与硬件无关的协议层；其 LoRa / BLE / 显示屏 / GPS 硬件层未引入。Bell 202 AFSK 8kHz PCM 调制解调仍由本项目 `src/aprs_modem.cpp` 实现，以适配 ES8388 I2S 与 UV-K5 CAT 链路。
 
 ## 2. 曾参考但已从项目中移除的第三方代码
 

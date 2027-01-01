@@ -1,4 +1,6 @@
 #include "recorder.h"
+#include "audio_io.h"
+#include "esp_heap_caps.h"
 #include <SD.h>
 #include <LittleFS.h>
 #include <ESPAsyncWebServer.h>
@@ -17,7 +19,9 @@ const char *Recorder::STORAGE_DIR = "/rec";
 #define AUTO_START_FRAMES 3      // 持续有声 60ms 开始
 #define AUTO_STOP_FRAMES 25      // 持续无声 500ms 停止
 
-#define REC_FRAME_BYTES 320      // 160 样本 * 2 字节 (20ms @ 8kHz)
+// 全链 48kHz: 20ms 帧 = 960 样本 * 2B = 1920B (与 AUDIO_FRAME_BYTES 一致,
+// 绝不能按旧 8kHz 的 320B 截断, 否则每帧只录前 3.33ms, 回放严重失真)
+#define REC_FRAME_BYTES AUDIO_FRAME_BYTES
 #define REC_Q_FRAMES 96          // 约 1.9 秒缓冲
 #define REC_MIN_FREE (256UL * 1024)   // 剩余空间低于 256KB 时拒绝/停止录音
 
@@ -63,9 +67,26 @@ bool Recorder::init() {
     }
 #endif
 
-    if (!_q) _q = xQueueCreate(REC_Q_FRAMES, sizeof(rec_frame_t));
+    // 48kHz 后单帧 1920B, 96 槽 ≈ 180KB, 远超内部 RAM 空闲量:
+    // 优先在 PSRAM 分配, 失败才退回内部 RAM 小深度队列; 绝不允许 _q==NULL 仍启动任务。
+    if (!_q) {
+#ifdef UVK5_S3
+        _q = xQueueCreateWithCaps(REC_Q_FRAMES, sizeof(rec_frame_t), MALLOC_CAP_SPIRAM);
+        if (!_q) {
+            Serial.println("[rec] PSRAM 队列分配失败, 退回内部 RAM 16 槽");
+            _q = xQueueCreate(16, sizeof(rec_frame_t));
+        }
+#else
+        _q = xQueueCreate(REC_Q_FRAMES, sizeof(rec_frame_t));
+#endif
+    }
+    if (!_q) {
+        Serial.println("[rec] 队列创建失败, 录音禁用");
+        return false;
+    }
     if (!_mtx) _mtx = xSemaphoreCreateRecursiveMutex();   // 递归锁, 会话级串行化所有 FS 访问
-    if (!_task) {
+    // 无存储 (如 S3 未装 SD) 时完全不启动录音任务, 省一个 8192B 栈任务
+    if (_fs && !_task) {
         xTaskCreatePinnedToCore(task_entry, "recstore", 8192, this, 3, &_task, 1);
     }
     return true;
@@ -110,6 +131,7 @@ void Recorder::task_entry(void *arg) { static_cast<Recorder *>(arg)->task(); }
 void Recorder::task() {
     rec_frame_t f;
     while (true) {
+        if (!_q) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }
         if (_paused) {
             while (xQueueReceive(_q, &f, 0) == pdTRUE) {}
             if (_open) {
@@ -357,8 +379,9 @@ void Recorder::write_header(uint32_t data_len) {
     uint32_t riff = 36 + data_len;
     uint16_t fmt = 1;
     uint16_t ch = 1;
-    uint32_t rate = 8000;
-    uint32_t brate = 8000 * 2;
+    // 与 feed() 写入的 PCM 采样率严格一致 (48kHz 全链零重采样)
+    uint32_t rate = AUDIO_SAMPLE_RATE;
+    uint32_t brate = AUDIO_SAMPLE_RATE * 2;
     uint16_t align = 2;
     uint16_t bits = 16;
 

@@ -1,0 +1,9 @@
+# ESP-IDF 组件管理器配置
+# 目的：中国大陆环境下使用乐鑫官方国内加速端点，避免访问 components.espressif.com
+# 经沙箱代理时挂起导致编译卡死。
+# 官方依据：https://docs.espressif.com/projects/idf-component-manager/en/latest/use/how_to_configuration.html
+profiles:
+  default:
+    # 组件文件存储端点（只影响下载，不影响版本求解）— 国内加速
+    storage_url:
+      - "https://components-file.espressif.cn"

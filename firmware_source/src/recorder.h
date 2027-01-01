@@ -7,7 +7,7 @@
 
 class AsyncWebServerRequest;
 
-// 录音: 自动触发, 写入 WAV (PCM16 8kHz), 仅写外挂 SD 卡.
+// 录音: 自动触发, 写入 WAV (PCM16 48kHz, 与全链音频一致), 仅写外挂 SD 卡.
 // 没有 SD 卡时录音完全禁用 (板载 flash 不承担录音, 规避 littlefs 2.9.0 分配器
 // 长会话假满/除零崩溃), 此时仅保留网络实时音频流.
 // 音频回调 feed() 只把 PCM 塞进队列; 真正的文件/Flash I/O 由独立低优先级任务完成,

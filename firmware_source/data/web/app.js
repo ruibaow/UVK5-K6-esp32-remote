@@ -58,7 +58,7 @@
       // 优先 8kHz 上下文: Chrome/Edge 会把麦克风/输出统一重采样到 8k,
       // 免去网页端抽取出整误差 (44.1k→7350Hz 音调偏移+混叠) 的音质损失
       try {
-        actx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 8000 });
+        actx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
       } catch (e2) {
         actx = new (window.AudioContext || window.webkitAudioContext)();
       }
@@ -95,7 +95,7 @@
   //      避免网络重传造成的"两帧硬拼"波形不连续。
   //   3) 静音帧两端做 5ms 线性淡入淡出, 消除与语音帧交界处的 click。
   var FRAME_MS = 20;
-  var FRAME_SAMPLES = 160;
+  var FRAME_SAMPLES = 960;
   var JITTER_TARGET = 0.10;   // 目标缓冲 100ms (用户选定"平衡")
   var JITTER_MIN = 0.06;      // 最浅 60ms (低延迟)
   var JITTER_MAX = 0.15;      // 最深 150ms (强抖动)
@@ -107,7 +107,7 @@
 
   // 生成一帧静音(可选首尾淡入淡出), 用于填补欠载/丢帧空洞, 保持时间线连续。
   function makeSilenceFrame(fadeIn, fadeOut) {
-    var buf = actx.createBuffer(1, FRAME_SAMPLES, 8000);
+    var buf = actx.createBuffer(1, FRAME_SAMPLES, 48000);
     var ch = buf.getChannelData(0);
     // 静音即全 0; 淡入淡出对全 0 无意义, 而是对"相邻语音帧"做过渡 —— 这里用极小幅
     // 斜坡避免 DC 突变触发扬声器 popping (多数设备对 0 值本身无 click, 保持简单)。
@@ -184,7 +184,7 @@
     var n = (bytes.length / 2) | 0;
     if (n > FRAME_SAMPLES) n = FRAME_SAMPLES;
     var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    var buf = actx.createBuffer(1, n, 8000);
+    var buf = actx.createBuffer(1, n, 48000);
     var ch = buf.getChannelData(0);
     for (var i = 0; i < n; i++) ch[i] = pcmSample(dv, i) / 32768;
     scheduleFrame(buf);
@@ -238,7 +238,7 @@
       var sp = micCtx.createScriptProcessor(256, 1, 1);
       // 【第2步】sourceOffset 精确线性插值重采样 (对齐 TX-5DR compatAudioBackends.ts):
       // 原生率(如48k) → 8k。用浮点 offset 累积, 无盒式均值的混叠。
-      var RS_SRC = micCtx.sampleRate, RS_RATIO = RS_SRC / 8000;
+      var RS_SRC = micCtx.sampleRate, RS_RATIO = RS_SRC / 48000;
       var srcBuf = [], srcOffset = 0;
       sp.onaudioprocess = function (e) {
         var d = e.inputBuffer.getChannelData(0);
@@ -274,12 +274,12 @@
         for (var i = 0; i < d.length; i++) srcBuf.push(d[i]);
         // 每 160 个 8k 样本出一帧; 需要 ceil(srcOffset + 160*ratio)+1 个源样本
         for (;;) {
-          var required = Math.ceil(srcOffset + 160 * RS_RATIO) + 1;
+          var required = Math.ceil(srcOffset + FRAME_SAMPLES * RS_RATIO) + 1;
           if (srcBuf.length < required) break;
-          var payload = new Uint8Array(321);   // v1.50: 320B PCM + 帧头
+          var payload = new Uint8Array(1921);   // v1.50: 320B PCM + 帧头
           payload[0] = 1;
           var dv = new DataView(payload.buffer);
-          for (var j = 0; j < 160; j++) {
+          for (var j = 0; j < 960; j++) {
             var srcIdx = srcOffset + j * RS_RATIO;
             var li = Math.floor(srcIdx), ri = Math.min(li + 1, srcBuf.length - 1);
             var frac = srcIdx - li;
@@ -288,9 +288,9 @@
             if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
             dv.setInt16(1 + j * 2, s | 0, true);   // int16 小端
           }
-          var consumed = Math.floor(srcOffset + 160 * RS_RATIO);
+          var consumed = Math.floor(srcOffset + FRAME_SAMPLES * RS_RATIO);
           srcBuf.splice(0, consumed);
-          srcOffset = (srcOffset + 160 * RS_RATIO) - consumed;
+          srcOffset = (srcOffset + FRAME_SAMPLES * RS_RATIO) - consumed;
           if (ws && ws.readyState === 1) ws.send(payload.buffer);
         }
       };
@@ -325,8 +325,8 @@
     '    super();',
     '    // TX-5DR 做法: AudioContext 直接建成目标 8k, 重采样交给浏览器内置重采样器(自带抗混叠)。',
     '    // 本 worklet 不做任何 DSP —— 无 FIR、无手动插值, 从根上消除"手写重采样"这一整类 bug。',
-    '    this.ratio = sampleRate / 8000;',
-    '    this.acc = new Float32Array(160);    // 8k 帧累积器 (预分配, 无堆分配)',
+    '    this.ratio = sampleRate / 48000;',
+    '    this.acc = new Float32Array(960);    // 8k 帧累积器 (预分配, 无堆分配)',
     '    this.accLen = 0;',
     '    this.stage = new Float32Array(4096); // 兜底: 浏览器拒绝 8k 时的插值暂存',
     '    this.stageLen = 0;',
@@ -364,10 +364,10 @@
     '  }',
     '  emit() {',
     '    // v1.50: 载荷 320B 16bit PCM(int16 小端), 帧头 1, 总长 321B。',
-    '    var payload = new Uint8Array(321);',
+    '    var payload = new Uint8Array(1921);',
     '    payload[0] = 1;',
     '    var dv = new DataView(payload.buffer);',
-    '    for (var j = 0; j < 160; j++) {',
+    '    for (var j = 0; j < 960; j++) {',
     '      // 噪声门 + tanh 软压缩: 静音归零(消除μ-law量化沙沙), 语音平滑压缩(不削顶)',
     '      var raw = this.acc[j];',
     '      var a = raw < 0 ? -raw : raw;',
@@ -383,7 +383,7 @@
     '      if (s > 32767) s = 32767; else if (s < -32768) s = -32768;',
     '      dv.setInt16(1 + j * 2, s | 0, true);   // int16 小端, 偏移1(跳过帧头)',
     '    }',
-    '    if (this.mute) { for (var q = 1; q < 321; q++) payload[q] = 0; }  // PCM 静音=0x0000',
+    '    if (this.mute) { for (var q = 1; q < 1921; q++) payload[q] = 0; }  // PCM 静音=0x0000',
     '    this.accLen = 0;',
     '    this._nfr++;',
     '    this._hx = (payload[1] << 24) | (payload[2] << 16) | (payload[3] << 8) | payload[4];',
@@ -400,7 +400,7 @@
     '      // 主路径: 浏览器已把 mic 重采样到 8k, 这里只累积 160 样本发一帧',
     '      for (i = 0; i < n; i++) {',
     '        this.acc[this.accLen++] = inp[i];',
-    '        if (this.accLen >= 160) this.emit();',
+    '        if (this.accLen >= 960) this.emit();',
     '      }',
     '    } else {',
     '      // 兜底: 浏览器拒绝 8k 时线性插值 (预分配 stage, 无堆分配)',
@@ -414,7 +414,7 @@
     '        var a = this.stage[li], b = this.stage[li + 1];',
     '        this.acc[this.accLen++] = a + (b - a) * fr;',
     '        this.phase += this.ratio;',
-    '        if (this.accLen >= 160) this.emit();',
+    '        if (this.accLen >= 960) this.emit();',
     '      }',
     '      var consumed = this.phase | 0;',
     '      if (consumed > 0) {',
@@ -445,9 +445,9 @@
       // TX-5DR: 直接按目标采样率建 AudioContext, 由浏览器内置重采样器做 48k→8k
       // (自带抗混叠)。worklet 里因此不需要任何 FIR/插值, 从根上避免手写重采样出错。
       try {
-        micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 8000, latencyHint: 'interactive' });
+        micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000, latencyHint: 'interactive' });
       } catch (e) {
-        try { micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 8000 }); }
+        try { micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 }); }
         catch (e2) { micCtx = new (window.AudioContext || window.webkitAudioContext)(); }
       }
     }
