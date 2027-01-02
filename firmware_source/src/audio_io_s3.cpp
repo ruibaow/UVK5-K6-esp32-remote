@@ -169,10 +169,19 @@ static uint8_t es_read(uint8_t reg) {
     return Wire.available() ? Wire.read() : 0xFF;
 }
 
+// [v1.151] I2C 写失败重试: ES8388 上电初期偶发 NACK, 一次失败不应让 DAC 静默失配。
+static bool es_write_retry(uint8_t reg, uint8_t val, int tries = 2) {
+    for (int i = 0; i < tries; i++) {
+        if (es_write(reg, val)) return true;
+        delayMicroseconds(200);
+    }
+    return false;
+}
+
 static void es_update(uint8_t reg, uint8_t mask, uint8_t val) {
     uint8_t v = es_read(reg);
     if (v == 0xFF) return;
-    es_write(reg, (uint8_t)((v & ~mask) | (val & mask)));
+    es_write_retry(reg, (uint8_t)((v & ~mask) | (val & mask)));
 }
 
 static void i2c_scan() {
@@ -201,78 +210,116 @@ static bool es8388_init() {
     Serial.printf("[es8388] 探测地址=0x%02X (%s)\n", es8388_addr, found ? "found" : "NOT FOUND");
     if (!found) return false;
 
+    // [v1.151] 初始化加固: 所有 es_write 检查返回值并重试, 不再静默忽略 I2C 失败。
+    // 历史故障: 开机偶发一笔 I2C NACK 落在 CHIPPOWER/DACPOWER/DACCONTROL3 上,
+    // 数字侧 [txdiag] 照常有 RMS 但 DAC 一直静音, 只有重启重新初始化才恢复。
+    int wfail = 0;
+#define ESW(reg, val) do { \
+    if (!es_write_retry((uint8_t)(reg), (uint8_t)(val), 2)) { \
+        wfail++; \
+        Serial.printf("[es8388] I2C 写失败 reg=0x%02X val=0x%02X\n", \
+                      (uint8_t)(reg), (uint8_t)(val)); \
+    } \
+} while (0)
+
     // ---- DAC 路径: 完整照搬小智 es8388_open (esp_codec_dev/device/es8388/es8388.c) ----
-    es_write(ES_DACCONTROL3, 0x04);   // 0x04 mute / 0x00 unmute&ramp
-    es_write(ES_CONTROL2,    0x50);
-    es_write(ES_CHIPPOWER,   0x00);   // normal all and power up all
+    ESW(ES_DACCONTROL3, 0x04);   // 0x04 mute / 0x00 unmute&ramp
+    ESW(ES_CONTROL2,    0x50);
+    ESW(ES_CHIPPOWER,   0x00);   // normal all and power up all
     // 【小智 es8388.c 配置】Disable the internal DLL (MCLK=256*fs 直接驱动)
-    es_write(0x35, 0xA0);
-    es_write(0x37, 0xD0);
-    es_write(0x39, 0xD0);
-    es_write(ES_MASTERMODE,  0x00);   // CODEC IN I2S SLAVE MODE
-    es_write(ES_DACPOWER,    0xC0);   // disable DAC and disable Lout/Rout/1/2
-    es_write(ES_CONTROL1,    0x12);   // Enfr=0, Play&Record Mode
-    es_write(ES_DACCONTROL1, 0x18);   // 0x18:16bit iis
-    es_write(ES_DACCONTROL2, 0x02);   // DACFsMode SINGLE SPEED; DACFsRatio 256
-    es_write(ES_DACCONTROL16, 0x00);  // 0x00 audio on LIN1&RIN1 (数字DAC路径, 非旁路)
-    es_write(ES_DACCONTROL17, 0x90);  // only left DAC to left mixer enable 0db
-    es_write(ES_DACCONTROL20, 0x90);  // only right DAC to right mixer enable 0db
-    es_write(ES_DACCONTROL21, 0x80);  // ADC/DAC 共用 LRCK
-    es_write(ES_DACCONTROL23, 0x00);  // vroi=0
-    es_write(ES_DACCONTROL5,  0x00);  // DAC 数字音量 0dB (小智: 0=0dB, 0xC0=-96dB)
-    es_write(ES_DACCONTROL4,  0x00);
+    ESW(0x35, 0xA0);
+    ESW(0x37, 0xD0);
+    ESW(0x39, 0xD0);
+    ESW(ES_MASTERMODE,  0x00);   // CODEC IN I2S SLAVE MODE
+    ESW(ES_DACPOWER,    0xC0);   // disable DAC and disable Lout/Rout/1/2
+    ESW(ES_CONTROL1,    0x12);   // Enfr=0, Play&Record Mode
+    ESW(ES_DACCONTROL1, 0x18);   // 0x18:16bit iis
+    ESW(ES_DACCONTROL2, 0x02);   // DACFsMode SINGLE SPEED; DACFsRatio 256
+    ESW(ES_DACCONTROL16, 0x00);  // 0x00 audio on LIN1&RIN1 (数字DAC路径, 非旁路)
+    ESW(ES_DACCONTROL17, 0x90);  // only left DAC to left mixer enable 0db
+    ESW(ES_DACCONTROL20, 0x90);  // only right DAC to right mixer enable 0db
+    ESW(ES_DACCONTROL21, 0x80);  // ADC/DAC 共用 LRCK
+    ESW(ES_DACCONTROL23, 0x00);  // vroi=0
+    ESW(ES_DACCONTROL5,  0x00);  // DAC 数字音量 0dB (小智: 0=0dB, 0xC0=-96dB)
+    ESW(ES_DACCONTROL4,  0x00);
     // 四路输出驱动全部 0x1E(0dB): 游戏机的 3.5mm LINE OUT 实际取哪一路不确定,
     // 上轮把 OUT2 归零导致 TX 电平掉到接近静音 -> 信噪比崩坏、失真。回退四路全开。
     // (小智底层 es8388_open 虽写 26/27=0, 但上层 es8388_apply_output_driver_volumes
     //  会把 0x2E~0x31 四路统一覆盖为 0x24; 说明这块板 OUT2 同样是有效输出。)
-    es_write(ES_LOUT1_VOL, 0x1E);
-    es_write(ES_ROUT1_VOL, 0x1E);
-    es_write(ES_LOUT2_VOL, 0x1E);
-    es_write(ES_ROUT2_VOL, 0x1E);
-    es_write(ES_DACPOWER,    0x3C);   // 0x3c Enable DAC and Lout/Rout/1/2
+    ESW(ES_LOUT1_VOL, 0x1E);
+    ESW(ES_ROUT1_VOL, 0x1E);
+    ESW(ES_LOUT2_VOL, 0x1E);
+    ESW(ES_ROUT2_VOL, 0x1E);
+    ESW(ES_DACPOWER,    0x3C);   // 0x3c Enable DAC and Lout/Rout/1/2
 
     // ---- ADC 输入路由 (LIN2+RIN2, 3.5mm LINE IN) ----
     // v1.21 根治: ADC 始终常通, 不随 PTT 关/开, 避免上电直流瞬态。
     // RX 数据在软件层 if(_tx_mode) continue 丢弃, TX 不读 rx_handle,
     // 两条链独立, 无需断电防串扰。
-    es_write(ES_ADCPOWER,    0xFF);   // 先关 ADC (初始化瞬间, 随后立即上电)
+    ESW(ES_ADCPOWER,    0xFF);   // 先关 ADC (初始化瞬间, 随后立即上电)
     if (_rx_enabled) {
-        es_write(ES_ADCCONTROL1, ES_ADC_PGA_LINEIN);  // LINE IN PGA 0dB(0x00), 直连信号留足模拟余量防撞轨
-        es_write(ES_ADCCONTROL2, ES_ADC_INPUT_ROUTE);
-        es_write(ES_ADCCONTROL3, 0x02);   // stereo
-        es_write(ES_ADCCONTROL4, 0x0C);   // 16bit I2S
-        es_write(ES_ADCCONTROL5, 0x02);   // single speed, ratio 256
-        es_write(ES_ADCCONTROL7, 0x00);
-        es_write(ES_ADCCONTROL8, 0x00);   // LADC 0dB
-        es_write(ES_ADCCONTROL9, 0x00);   // RADC 0dB
-        es_write(ES_ADCCONTROL10, 0x00);
-        es_write(ES_ADCCONTROL11, 0x00);
-        es_write(ES_ADCCONTROL12, 0x00);
-        es_write(ES_ADCCONTROL13, 0x00);
-        es_write(ES_ADCCONTROL14, 0x00);
-        es_write(ES_ADCPOWER, ES_ADCPOWER_VAL);  // ADC 常通: 上电后不再随 PTT 关闭
+        ESW(ES_ADCCONTROL1, ES_ADC_PGA_LINEIN);  // LINE IN PGA 0dB(0x00), 直连信号留足模拟余量防撞轨
+        ESW(ES_ADCCONTROL2, ES_ADC_INPUT_ROUTE);
+        ESW(ES_ADCCONTROL3, 0x02);   // stereo
+        ESW(ES_ADCCONTROL4, 0x0C);   // 16bit I2S
+        ESW(ES_ADCCONTROL5, 0x02);   // single speed, ratio 256
+        ESW(ES_ADCCONTROL7, 0x00);
+        ESW(ES_ADCCONTROL8, 0x00);   // LADC 0dB
+        ESW(ES_ADCCONTROL9, 0x00);   // RADC 0dB
+        ESW(ES_ADCCONTROL10, 0x00);
+        ESW(ES_ADCCONTROL11, 0x00);
+        ESW(ES_ADCCONTROL12, 0x00);
+        ESW(ES_ADCCONTROL13, 0x00);
+        ESW(ES_ADCCONTROL14, 0x00);
+        ESW(ES_ADCPOWER, ES_ADCPOWER_VAL);  // ADC 常通: 上电后不再随 PTT 关闭
     }
 
     // 【小智 es8388_start·关键】启动 DAC 内部状态机:
     // 小智在每次开始播放时, 若 DACCONTROL21 变化会执行 CHIPPOWER 0xF0 -> 0x00
     // 来 "start state machine"。原代码从未执行, DAC 可能一直未真正启动 -> 无声。
-    es_write(ES_CHIPPOWER, 0xF0);
-    es_write(ES_CHIPPOWER, 0x00);
-    es_write(ES_DACPOWER,  0x3C);   // power up dac and line out
-    es_update(ES_DACCONTROL3, 0x04, 0x00);  // unmute DAC (set_voice_mute false)
+    ESW(ES_CHIPPOWER, 0xF0);
+    ESW(ES_CHIPPOWER, 0x00);
+    ESW(ES_DACPOWER,  0x3C);   // power up dac and line out
+    ESW(ES_DACCONTROL3, 0x00); // unmute DAC (bit2=0), 显式写替代 es_update:
+                               // 原 es_update 读回 0xFF 时直接 return, 会漏掉 unmute
     delay(50);
+
+    // 读回校验 TX 输出必需的三寄存器, 异常补写一次; 仍异常则 init 失败(不再假装成功)
+    uint8_t r_d3 = es_read(ES_DACCONTROL3);
+    uint8_t r_dp = es_read(ES_DACPOWER);
+    uint8_t r_l2 = es_read(ES_LOUT2_VOL);
+    if ((r_d3 == 0xFF) || (r_d3 & 0x04) || (r_dp != 0x3C) || (r_l2 != 0x1E)) {
+        Serial.printf("[es8388] DAC 校验异常 d3=0x%02X dp=0x%02X l2=0x%02X -> 补写\n",
+                      r_d3, r_dp, r_l2);
+        ESW(ES_CHIPPOWER, 0xF0);
+        ESW(ES_CHIPPOWER, 0x00);
+        ESW(ES_DACPOWER,  0x3C);
+        ESW(ES_DACCONTROL3, 0x00);
+        ESW(ES_LOUT2_VOL, 0x1E);
+        delay(20);
+        r_d3 = es_read(ES_DACCONTROL3);
+        r_dp = es_read(ES_DACPOWER);
+        r_l2 = es_read(ES_LOUT2_VOL);
+    }
+#undef ESW
 
     // PA_EN 恢复 HIGH: 与所有历史版本/参考项目一致。
     // 之前拉低仅为"判别实验"遗留的脏状态, 现恢复默认。3.5mm LINE OUT 直出不受影响。
     pinMode(ES8389_PA_EN, OUTPUT);
     digitalWrite(ES8389_PA_EN, HIGH);
 
-    Serial.println("[es8388] 初始化完成, 关键寄存器:");
+    Serial.printf("[es8388] 初始化完成(wfail=%d), 关键寄存器:\n", wfail);
     Serial.printf("  CTRL1=0x%02X ADCPWR=0x%02X ADC1=0x%02X ADC2=0x%02X "
-                  "ADC4=0x%02X DACPWR=0x%02X LOUT1=0x%02X\n",
+                  "ADC4=0x%02X DACPWR=0x%02X LOUT1=0x%02X "
+                  "DAC3=0x%02X LOUT2=0x%02X\n",
                   es_read(ES_CONTROL1), es_read(ES_ADCPOWER), es_read(ES_ADCCONTROL1),
                   es_read(ES_ADCCONTROL2), es_read(ES_ADCCONTROL4),
-                  es_read(ES_DACPOWER), es_read(ES_LOUT1_VOL));
+                  es_read(ES_DACPOWER), es_read(ES_LOUT1_VOL),
+                  r_d3, r_l2);
+    if ((r_d3 == 0xFF) || (r_d3 & 0x04) || (r_dp != 0x3C) || (r_l2 != 0x1E)) {
+        Serial.println("[es8388] DAC 关键寄存器校验失败 -> 初始化失败");
+        return false;
+    }
     return true;
 }
 
@@ -421,6 +468,32 @@ void AudioIO::set_tx_mode(bool tx) {
     }
     if (!_inited) return;
     if (tx) {
+        // [v1.151] TX 态 DAC 只读巡检: 正常时完全不碰硬件(不重启动状态机, 无 pop);
+        // 仅当 mute 位被置起 / DAC 掉电 / OUT2 归零 / I2C 读回 0xFF 时才幂等补写恢复。
+        // 用于覆盖长时间运行后 ES8388 状态机失锁或偶发寄存器异常导致的"TX 无声,
+        // 重启 ESP32 才有语音"故障, 并把寄存器值打进日志以便下次现场直接定性。
+        uint8_t d3 = es_read(ES_DACCONTROL3);
+        uint8_t dp = es_read(ES_DACPOWER);
+        uint8_t l2 = es_read(ES_LOUT2_VOL);
+        if ((d3 == 0xFF) || (d3 & 0x04) || (dp != 0x3C) || (l2 != 0x1E)) {
+            Serial.printf("[txdiag] DAC 异常 d3=0x%02X dp=0x%02X l2=0x%02X -> 幂等恢复\n",
+                          d3, dp, l2);
+            es_write_retry(ES_CHIPPOWER, 0xF0, 2);
+            es_write_retry(ES_CHIPPOWER, 0x00, 2);
+            es_write_retry(ES_DACPOWER,  0x3C, 2);
+            es_write_retry(ES_DACCONTROL3, 0x00, 2);
+            es_write_retry(ES_LOUT2_VOL, 0x1E, 2);
+            delay(20);
+            d3 = es_read(ES_DACCONTROL3);
+            dp = es_read(ES_DACPOWER);
+            l2 = es_read(ES_LOUT2_VOL);
+            Serial.printf("[txdiag] DAC 恢复后 d3=0x%02X dp=0x%02X l2=0x%02X %s\n",
+                          d3, dp, l2,
+                          ((d3 != 0xFF) && !(d3 & 0x04) && (dp == 0x3C) && (l2 == 0x1E))
+                              ? "OK" : "仍异常");
+        } else {
+            Serial.printf("[txdiag] DAC 正常 d3=0x%02X dp=0x%02X l2=0x%02X\n", d3, dp, l2);
+        }
         Serial.println("[audio] TX 态: RX 数据软件丢弃 (ADC 常通) [prio tx=9 rx=6]");
     } else {
         Serial.println("[audio] RX 态: RX 链路恢复 (ADC 常通, 无上电瞬态) [prio rx=9 tx=4]");
