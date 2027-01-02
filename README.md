@@ -2,7 +2,7 @@
 
 ESP32-S3 + ES8388，把泉盛 UV-K5 / K6 变成手机或浏览器可远程操作的网络电台。
 
-当前版本：固件 **v1.150**（`firmware/ESP32-ES8388-RADIO-v1.150-WebRTC.bin`）、安卓客户端 **v1.19**（`apk/UVK5Remote-v1.19.apk`）。
+当前版本：固件 **v1.150**（`firmware/ESP32-ES8388-RADIO-v1.150-WebRTC.bin`）、安卓客户端 **v1.20**（`apk/UVK5Remote-v1.20.apk`）。
 
 ## 硬件接线已改（重要）
 
@@ -36,7 +36,7 @@ ESP32 ↔ ES8388：SDA **14**、SCL **13**、MCLK **12**、BCK **11**、WS **9**
 
 ## 本次更新（v1.144 ~ v1.150）
 
-- **APK v1.19**：修复静噪门控开关状态回填触发反馈环，导致开关自开合与音频卡顿。
+- **APK v1.20**：修复静噪门控开关状态回填触发反馈环，导致开关自开合与音频卡顿。
 - **v1.150**：RX 加 50Hz + 100Hz 双陷波，消除直连后的工频嗡声（语音带不变）。
 - **v1.149**：RX 加 50Hz 陷波，定位工频来源。
 - **v1.148**：发射 / 接收时活跃方向音频任务动态提级；CAT 任务提到最高。解决长发射后半段抖动、队列积压、命令延迟。
@@ -58,7 +58,7 @@ esptool.py --port COM9 --baud 921600 write_flash 0x10000 \
 ```
 
 3. **配网**：连热点 `UVK5-XXXXXX` → 打开 `http://192.168.4.1` → 设 WiFi 和口令 → 之后访问 `https://<设备IP>`（自签证书选继续）。
-4. **通话**：浏览器打开设备主页并允许麦克风，或安装 `apk/UVK5Remote-v1.19.apk`。语音主路 WebRTC/Opus 48kHz，未连上时自动回退 WSS。
+4. **通话**：浏览器打开设备主页并允许麦克风，或安装 `apk/UVK5Remote-v1.20.apk`。语音主路 WebRTC/Opus 48kHz，未连上时自动回退 WSS。
 
 ## 从源码编译
 
@@ -73,7 +73,7 @@ pio run -e esp32s3_n16r8
 
 ```
 firmware/          固件 bin（v1.150）
-apk/               安卓客户端 v1.19
+apk/               安卓客户端 v1.20
 firmware_source/   ESP32 PlatformIO 工程
 radio_firmware/    电台侧 CAT 固件与说明
 docs/              接线、物料、教程
