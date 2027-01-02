@@ -468,6 +468,24 @@ void AudioIO::rx_task() {
     const bool  RX_DIRECT_OUT = false;
     const float kLP = 0.4100f;   // 两级低通 y=(1-k)y1+k·x, 单级 -3dB@~4.5kHz;
                                  // 4kHz 以上带外噪声抑制比原 8k 更干净, 语音带内等价
+    // [v1.149→v1.150] 工频双陷波 (RBJ notch 级联, fs=48kHz, f0=50/100Hz, Q=10):
+    //   K 头 AF 直连后地环路/电源 50.00Hz 及其二次谐波 100Hz 进入 ADC
+    //   (实测 50Hz≈453/100Hz≈145; 50Hz 陷波后 50Hz≈0.9 但 100Hz≈49 仍可闻)。
+    //   两级窄陷波只压 45~55Hz / 90~110Hz, 300~3400Hz 语音带增益 0dB;
+    //   Q=10 极点半径≈0.99984/0.99967, float 稳定。进 rx_task 算一次系数。
+    const float NF[2] = { 50.0f, 100.0f };
+    float nb0[2], nb1[2], nb2[2], na1[2], na2[2];
+    float nx1[2]={0,0}, nx2[2]={0,0}, ny1[2]={0,0}, ny2[2]={0,0};
+    for (int k = 0; k < 2; k++) {
+        const float w0n = 2.0f * 3.14159265f * NF[k] / (float)I2S_HW_RATE;
+        const float cn  = cosf(w0n);
+        const float an  = sinf(w0n) / (2.0f * 10.0f);
+        nb0[k] = 1.0f / (1.0f + an);
+        nb1[k] = (-2.0f * cn) / (1.0f + an);
+        nb2[k] = nb0[k];
+        na1[k] = nb1[k];
+        na2[k] = (1.0f - an) / (1.0f + an);
+    }
     int64_t d_sum=0; uint32_t d_cnt=0,d_clipLo=0,d_clipHi=0,d_last_ms=millis();
     int32_t d_min=32767, d_max=-32768;
     int32_t r_min=32767, r_max=-32768;
@@ -518,6 +536,14 @@ void AudioIO::rx_task() {
             }
             y = lp1_y1 + kLP * (y - lp1_y1); lp1_y1 = y;
             y = lp2_y1 + kLP * (y - lp2_y1); lp2_y1 = y;
+            // [v1.150] 50/100Hz 双陷波级联
+            for (int k = 0; k < 2; k++) {
+                float yn = nb0[k] * y + nb1[k] * nx1[k] + nb2[k] * nx2[k]
+                         - na1[k] * ny1[k] - na2[k] * ny2[k];
+                nx2[k] = nx1[k]; nx1[k] = y;
+                ny2[k] = ny1[k]; ny1[k] = yn;
+                y = yn;
+            }
             int32_t s = (int32_t)(y);
             if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
             pcm[i] = (int16_t)s;

@@ -2,7 +2,7 @@
 
 ESP32-S3 + ES8388，把泉盛 UV-K5 / K6 变成手机或浏览器可远程操作的网络电台。
 
-当前版本：固件 **v1.148**（`firmware/ESP32-ES8388-RADIO-v1.148-WebRTC.bin`）、安卓客户端 **v1.18**（`apk/UVK5Remote-v1.18.apk`）。
+当前版本：固件 **v1.150**（`firmware/ESP32-ES8388-RADIO-v1.150-WebRTC.bin`）、安卓客户端 **v1.18**（`apk/UVK5Remote-v1.18.apk`）。
 
 ## 硬件接线已改（重要）
 
@@ -34,8 +34,10 @@ ESP32 ↔ ES8388：SDA **14**、SCL **13**、MCLK **12**、BCK **11**、WS **9**
 
 详细步骤和示意图见 `docs/接线指南.md`、`docs/硬件接线图文指南.html`、`assets/接线示意图.svg`，物料见 `docs/硬件物料清单.md`。
 
-## 本次更新（v1.144 ~ v1.148）
+## 本次更新（v1.144 ~ v1.150）
 
+- **v1.150**：RX 加 50Hz + 100Hz 双陷波，消除直连后的工频嗡声（语音带不变）。
+- **v1.149**：RX 加 50Hz 陷波，定位工频来源。
 - **v1.148**：发射 / 接收时活跃方向音频任务动态提级；CAT 任务提到最高。解决长发射后半段抖动、队列积压、命令延迟。
 - **v1.147**：STUN 保活重试 5 → 10（60 秒），减少误判断链。
 - **v1.146**：发射期间持续发静音 RTP 保活，解决长按 PTT 约 9 秒后 DTLS 断链。
@@ -51,7 +53,7 @@ ESP32 ↔ ES8388：SDA **14**、SCL **13**、MCLK **12**、BCK **11**、WS **9**
 
 ```bash
 esptool.py --port COM9 --baud 921600 write_flash 0x10000 \
-  firmware/ESP32-ES8388-RADIO-v1.148-WebRTC.bin
+  firmware/ESP32-ES8388-RADIO-v1.150-WebRTC.bin
 ```
 
 3. **配网**：连热点 `UVK5-XXXXXX` → 打开 `http://192.168.4.1` → 设 WiFi 和口令 → 之后访问 `https://<设备IP>`（自签证书选继续）。
@@ -69,7 +71,7 @@ pio run -e esp32s3_n16r8
 ## 目录
 
 ```
-firmware/          固件 bin（v1.148）
+firmware/          固件 bin（v1.150）
 apk/               安卓客户端 v1.18
 firmware_source/   ESP32 PlatformIO 工程
 radio_firmware/    电台侧 CAT 固件与说明
